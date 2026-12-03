@@ -223,7 +223,13 @@
 
           <div>
             <label for="login-password" class="block text-xs font-bold text-cacau-900 mb-1.5">Senha</label>
-            <input id="login-password" type="password" required minlength="6" autocomplete="current-password" class="w-full rounded-xl bg-caramelo-50 border border-caramelo-100 focus:border-caramelo-400 focus:bg-white focus:ring-2 focus:ring-caramelo-200 px-4 py-3 text-[13px] font-medium text-cacau-900 focus:outline-none transition" />
+            <div class="relative">
+              <input id="login-password" type="password" required minlength="6" autocomplete="current-password" class="w-full rounded-xl bg-caramelo-50 border border-caramelo-100 focus:border-caramelo-400 focus:bg-white focus:ring-2 focus:ring-caramelo-200 pl-4 pr-12 py-3 text-[13px] font-medium text-cacau-900 focus:outline-none transition" />
+              <button id="btn-ver-senha" type="button" onclick="alternarVerSenha()" aria-label="Mostrar senha" title="Mostrar senha" class="absolute inset-y-0 right-0 w-12 flex items-center justify-center text-cacau-400 hover:text-marrom">
+                <svg id="ico-olho" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.04 12.32a1 1 0 010-.64C3.42 7.51 7.36 4.5 12 4.5s8.57 3 9.96 7.18a1 1 0 010 .64C20.58 16.49 16.64 19.5 12 19.5s-8.57-3-9.96-7.18z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg id="ico-olho-fechado" class="w-5 h-5 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.22A10.48 10.48 0 002.04 12.32a1 1 0 000 .64C3.42 16.49 7.36 19.5 12 19.5c.99 0 1.95-.14 2.86-.4M6.23 6.23A10.45 10.45 0 0112 4.5c4.64 0 8.57 3 9.96 7.18a1 1 0 010 .64 10.5 10.5 0 01-4.19 5.45M6.23 6.23L3 3m3.23 3.23l3.65 3.65m7.89 7.89L21 21m-3.23-3.23l-3.65-3.65m0 0a3 3 0 10-4.24-4.24m4.24 4.24L9.88 9.88"/></svg>
+              </button>
+            </div>
           </div>
 
           <button id="login-submit" type="submit" class="w-full py-3.5 px-5 rounded-xl bg-marrom hover:bg-marrom-escuro disabled:opacity-60 text-white text-sm font-bold transition flex items-center justify-center gap-2 mt-1 shadow-md shadow-marrom/20">
@@ -903,52 +909,58 @@
       if (drawer) drawer.classList.add('hidden');
     }
 
+    // Preço de venda = (produto + etiqueta/embalagem + taxa fixa R$ + lucro R$) ÷ (1 − comissão% − imposto%)
+    // As porcentagens são sobre o PREÇO DE VENDA (o marketplace e o Simples cobram em cima da venda),
+    // por isso entram dividindo, e não somando sobre o custo.
+    // MEI: o DAS é um valor fixo por mês (pago mesmo sem vender) — não é % da venda, então não entra no preço por peça.
     function computeMarketplacePlatformResults() {
       const calc = state.marketplaceCalc;
-      const baseCost = Math.max(0, Number(calc.productCost || 0)) + Math.max(0, Number(calc.extraCost || 0));
-
-      let taxPerUnit = 0;
-      if (calc.taxRegime === 'mei') {
-        const units = Math.max(1, Number(calc.meiEstimatedUnits || 1));
-        taxPerUnit = Math.max(0, Number(calc.meiMonthlyFee || 0)) / units;
-      }
-
+      const produto = Math.max(0, Number(calc.productCost || 0));
+      const embalagem = Math.max(0, Number(calc.extraCost || 0));
       const profitMode = calc.profitMode === 'brl' ? 'brl' : 'percent';
-      const desiredPct = Math.min(85, Math.max(0, Number(calc.desiredProfitPct || 0))) / 100;
-      const desiredBRL = Math.max(0, Number(calc.desiredProfitBRL || 0));
-      const simplesPct = Math.min(60, Math.max(0, Number(calc.simplesRatePct || 0))) / 100;
+      const lucroPct = Math.min(85, Math.max(0, Number(calc.desiredProfitPct || 0))) / 100;
+      const lucroBRL = Math.max(0, Number(calc.desiredProfitBRL || 0));
+      const impostoPct = calc.taxRegime === 'simples' ? Math.min(60, Math.max(0, Number(calc.simplesRatePct || 0))) / 100 : 0;
 
       return (calc.platforms || []).map((plt) => {
-        const commPct = Math.min(80, Math.max(0, Number(plt.commissionPct || 0))) / 100;
-        const adsPct = Math.min(60, Math.max(0, Number(plt.extraAdsPct || 0))) / 100;
-        const fixedFee = Math.max(0, Number(plt.fixedFee || 0));
-        const regimePct = calc.taxRegime === 'simples' ? simplesPct : 0;
-
-        const variableRate = commPct + adsPct + regimePct;
-        const denom = Math.max(0.05, 1 - variableRate);
-
-        let salePrice = 0;
-        if (profitMode === 'brl') {
-          salePrice = (baseCost + taxPerUnit + fixedFee + desiredBRL) / denom;
-        } else {
-          const marginFactor = Math.max(0.05, 1 - desiredPct);
-          salePrice = ((baseCost + taxPerUnit + fixedFee) / denom) / marginFactor;
-        }
-
-        const platformFeeBRL = salePrice * (commPct + adsPct) + fixedFee;
-        const taxBRL = calc.taxRegime === 'simples' ? salePrice * regimePct : taxPerUnit;
-        const netProfit = salePrice - baseCost - taxBRL - platformFeeBRL;
+        const comissaoPct = (Math.min(80, Math.max(0, Number(plt.commissionPct || 0))) + Math.min(60, Math.max(0, Number(plt.extraAdsPct || 0)))) / 100;
+        const taxaFixa = Math.max(0, Number(plt.fixedFee || 0));
+        const somaPct = comissaoPct + impostoPct + (profitMode === 'percent' ? lucroPct : 0);
+        const divisor = 1 - somaPct;
+        const valido = divisor > 0.01;
+        const custosFixos = produto + embalagem + taxaFixa + (profitMode === 'brl' ? lucroBRL : 0);
+        const salePrice = valido ? custosFixos / divisor : 0;
+        const comissaoBRL = salePrice * comissaoPct;
+        const taxBRL = salePrice * impostoPct;
+        const platformFeeBRL = comissaoBRL + taxaFixa;
+        const netProfit = salePrice - produto - embalagem - platformFeeBRL - taxBRL;
         const realMarginPct = salePrice > 0 ? (netProfit / salePrice) * 100 : 0;
-
-        return {
-          ...plt,
-          salePrice,
-          platformFeeBRL,
-          taxBRL,
-          netProfit,
-          realMarginPct
-        };
+        return { ...plt, valido, salePrice, produto, embalagem, comissaoBRL, comissaoPct: comissaoPct * 100, taxaFixa, platformFeeBRL, taxBRL, netProfit, realMarginPct };
       });
+    }
+
+    function cartoesCalculadora(calc, results) {
+      return `
+          ${results.map((r) => `
+            <div class="bg-white rounded-2xl border border-cacau-200/80 p-5 flex flex-col justify-between gap-3">
+              <div>
+                <div class="text-xs font-extrabold uppercase tracking-wider text-cacau-500">${escapeHtml(r.name)}</div>
+                <div class="text-2xl font-black text-cacau-900 mt-1">${r.valido ? formatBRL(r.salePrice) : '—'}</div>
+                <div class="text-[11px] font-semibold ${r.valido ? 'text-caramelo-700' : 'text-rose-700'} mt-0.5">${r.valido ? 'Preço de venda sugerido' : 'As porcentagens somam 100% ou mais: impossível ter lucro.'}</div>
+              </div>
+              <div class="pt-3 border-t border-cacau-100 space-y-1 text-xs">
+                <div class="flex justify-between text-cacau-500"><span>Produto:</span><span class="font-bold text-cacau-700">${formatBRL(r.produto)}</span></div>
+                <div class="flex justify-between text-cacau-500"><span>Etiqueta e embalagem:</span><span class="font-bold text-cacau-700">${formatBRL(r.embalagem)}</span></div>
+                <div class="flex justify-between text-cacau-500"><span>Taxa (${r.comissaoPct.toFixed(1)}% da venda):</span><span class="font-bold text-cacau-700">${formatBRL(r.comissaoBRL)}</span></div>
+                <div class="flex justify-between text-cacau-500"><span>Taxa fixa:</span><span class="font-bold text-cacau-700">${formatBRL(r.taxaFixa)}</span></div>
+                <div class="flex justify-between text-cacau-500"><span>Imposto ${calc.taxRegime === 'simples' ? `(${Number(calc.simplesRatePct || 0).toFixed(1)}% da venda)` : '(MEI: DAS fixo)'}:</span><span class="font-bold text-cacau-700">${formatBRL(r.taxBRL)}</span></div>
+                <div class="flex justify-between text-emerald-700 font-extrabold pt-1 border-t border-cacau-100">
+                  <span>Seu lucro:</span>
+                  <span>${formatBRL(r.netProfit)} (${r.realMarginPct.toFixed(1)}%)</span>
+                </div>
+              </div>
+            </div>
+          `).join('')}`;
     }
 
     function renderMarketplaceCalculatorView() {
@@ -960,7 +972,7 @@
           <div>
             <span class="text-[11px] font-extrabold uppercase tracking-wider text-caramelo-600">Precificação Multi-Canal</span>
             <h1 class="text-2xl font-black text-cacau-900 tracking-tight mt-0.5">Calculadora de Custos para Marketplaces</h1>
-            <p class="text-xs text-cacau-500 mt-0.5">Configure produto, embalagem, MEI/Simples, lucro em R$ ou % e suas plataformas salvas em uma única aba.</p>
+            <p class="text-xs text-cacau-500 mt-0.5">Preço de venda = (produto + etiqueta/embalagem + taxa em R$ + lucro) ÷ (1 − taxa em % − imposto em %). As porcentagens são cobradas sobre a venda.</p>
           </div>
           <button type="button" onclick="addMarketplacePlatform()" class="px-4 py-2.5 rounded-xl bg-caramelo-400 hover:bg-caramelo-500 text-caramelo-950 text-xs font-extrabold transition">
             + Nova Plataforma
@@ -980,7 +992,7 @@
             <div>
               <label class="block text-xs font-bold text-cacau-700 mb-1">Regime Tributário</label>
               <select id="calc-tax-regime" class="w-full rounded-xl border border-cacau-200 px-3 py-2 text-xs font-bold bg-white">
-                <option value="mei" ${calc.taxRegime === 'mei' ? 'selected' : ''}>MEI (DAS mensal rateado)</option>
+                <option value="mei" ${calc.taxRegime === 'mei' ? 'selected' : ''}>MEI (DAS fixo mensal)</option>
                 <option value="simples" ${calc.taxRegime === 'simples' ? 'selected' : ''}>Simples Nacional (% sobre venda)</option>
               </select>
             </div>
@@ -996,13 +1008,8 @@
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-cacau-100">
             ${
               calc.taxRegime === 'mei'
-                ? `<div>
-                    <label class="block text-xs font-bold text-cacau-700 mb-1">DAS MEI Mensal (R$)</label>
-                    <input id="calc-mei-fee" type="number" step="0.01" min="0" value="${calc.meiMonthlyFee}" class="w-full rounded-xl border border-cacau-200 px-3 py-2 text-xs font-bold" />
-                  </div>
-                  <div>
-                    <label class="block text-xs font-bold text-cacau-700 mb-1">Unidades Vendidas / Mês</label>
-                    <input id="calc-mei-units" type="number" step="1" min="1" value="${calc.meiEstimatedUnits}" class="w-full rounded-xl border border-cacau-200 px-3 py-2 text-xs font-bold" />
+                ? `<div class="sm:col-span-2 rounded-xl bg-caramelo-50 border border-caramelo-200 p-3 text-[11px] text-cacau-700 leading-snug">
+                    <strong>MEI:</strong> o DAS é um valor <strong>fixo por mês</strong> (pago mesmo sem vender), e não uma porcentagem da venda. Por isso ele <strong>não entra no preço de cada peça</strong>: trate como uma conta fixa do mês, como aluguel ou internet.
                   </div>`
                 : `<div>
                     <label class="block text-xs font-bold text-cacau-700 mb-1">Alíquota Simples Nacional (%)</label>
@@ -1053,30 +1060,8 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-          ${results.map((r) => `
-            <div class="bg-white rounded-2xl border border-cacau-200/80 p-5 flex flex-col justify-between gap-3">
-              <div>
-                <div class="text-xs font-extrabold uppercase tracking-wider text-cacau-500">${escapeHtml(r.name)}</div>
-                <div class="text-2xl font-black text-cacau-900 mt-1">${formatBRL(r.salePrice)}</div>
-                <div class="text-[11px] font-semibold text-caramelo-700 mt-0.5">Preço de venda sugerido</div>
-              </div>
-              <div class="pt-3 border-t border-cacau-100 space-y-1 text-xs">
-                <div class="flex justify-between text-cacau-500">
-                  <span>Taxa marketplace:</span>
-                  <span class="font-bold text-cacau-700">${formatBRL(r.platformFeeBRL)}</span>
-                </div>
-                <div class="flex justify-between text-cacau-500">
-                  <span>Imposto (${calc.taxRegime.toUpperCase()}):</span>
-                  <span class="font-bold text-cacau-700">${formatBRL(r.taxBRL)}</span>
-                </div>
-                <div class="flex justify-between text-emerald-700 font-extrabold pt-1 border-t border-cacau-100">
-                  <span>Lucro líquido:</span>
-                  <span>${formatBRL(r.netProfit)} (${r.realMarginPct.toFixed(1)}%)</span>
-                </div>
-              </div>
-            </div>
-          `).join('')}
+        <div id="calc-resultados" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          ${cartoesCalculadora(calc, results)}
         </div>
       `;
     }
@@ -1089,7 +1074,9 @@
         el.addEventListener('input', () => {
           setter(Number(el.value || 0));
           saveState();
-          renderMainContent();
+          const area = document.getElementById('calc-resultados');
+          if (area) area.innerHTML = cartoesCalculadora(calc, computeMarketplacePlatformResults());
+          else renderMainContent();
         });
       };
 
@@ -1414,7 +1401,7 @@
           </div>
         </div>
 
-        <form onsubmit="createClient(event)" class="bg-white rounded-2xl border border-cacau-200/80 p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+        <form data-sanfona-wrap="novo-cliente" data-titulo="Cadastrar novo cliente" onsubmit="createClient(event)" class="bg-white rounded-2xl border border-cacau-200/80 p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
           <div>
             <label class="block text-[11px] font-bold text-cacau-700 mb-1">Código / Doc</label>
             <input id="new-cli-code" type="text" required placeholder="55.123.890" class="w-full rounded-xl border border-cacau-200 px-3 py-2 text-xs font-semibold" />
@@ -1580,7 +1567,7 @@
         company,
         email: '',
         phone,
-        usuario: '',
+        usuario: usuario || '',
         allowDelivery,
         active: true
       };
@@ -1602,6 +1589,8 @@
         renderMainContent();
         mostrarCredenciais(newCli, senha, true);
       } catch (err) {
+        newCli.usuario = '';
+        saveState();
         renderMainContent();
         showToast(`Cliente salvo, mas o login não foi criado: ${err.message}`, 'error');
       }
@@ -2961,7 +2950,112 @@
     // =====================================================================
     // CONTEÚDO PRINCIPAL
     // =====================================================================
+    // ----- Sanfonas: cada bloco abre e fecha com um toque (começa fechado) -----
+    function sanfonasAbertas() {
+      try { return JSON.parse(localStorage.getItem('fe_sanfonas') || '{}') || {}; } catch (e) { return {}; }
+    }
+
+    function guardarSanfona(chave, aberta) {
+      const m = sanfonasAbertas();
+      if (aberta) m[chave] = true; else delete m[chave];
+      try { localStorage.setItem('fe_sanfonas', JSON.stringify(m)); } catch (e) { /* nada */ }
+    }
+
+    const SETA_SANFONA = '<svg class="w-5 h-5 shrink-0 text-cacau-400 transition-transform" data-seta fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg>';
+
+    function montarSanfona(caixa, cabecalho, corpo, chave) {
+      cabecalho.setAttribute('role', 'button');
+      cabecalho.setAttribute('tabindex', '0');
+      cabecalho.classList.add('cursor-pointer', 'select-none');
+      const seta = document.createElement('span');
+      seta.className = 'ml-auto self-center pl-2';
+      seta.innerHTML = SETA_SANFONA;
+      cabecalho.appendChild(seta);
+      const aplicar = (aberta) => {
+        corpo.forEach((el) => { el.style.display = aberta ? '' : 'none'; });
+        cabecalho.setAttribute('aria-expanded', String(aberta));
+        const svg = seta.querySelector('[data-seta]');
+        if (svg) svg.style.transform = aberta ? 'rotate(180deg)' : '';
+        caixa.classList.toggle('sanfona-fechada', !aberta);
+      };
+      const alternar = (ev) => {
+        if (ev && ev.target.closest('a, input, textarea, select, button:not([data-sanfona-cab])')) return;
+        const aberta = cabecalho.getAttribute('aria-expanded') !== 'true';
+        guardarSanfona(chave, aberta);
+        aplicar(aberta);
+      };
+      cabecalho.addEventListener('click', alternar);
+      cabecalho.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); alternar(); } });
+      aplicar(Boolean(sanfonasAbertas()[chave]));
+    }
+
+    function aplicarSanfonas() {
+      const raiz = document.getElementById('main-content');
+      if (!raiz) return;
+      // blocos que já têm cabeçalho (título + texto)
+      raiz.querySelectorAll('[data-sanfona]').forEach((caixa) => {
+        if (caixa.dataset.pronta) return;
+        caixa.dataset.pronta = '1';
+        const filhos = [...caixa.children];
+        if (filhos.length < 2) return;
+        const cabecalho = filhos[0];
+        if (!cabecalho.classList.contains('flex')) {
+          const miolo = document.createElement('div');
+          miolo.className = 'min-w-0 flex-1';
+          while (cabecalho.firstChild) miolo.appendChild(cabecalho.firstChild);
+          cabecalho.appendChild(miolo);
+        }
+        cabecalho.classList.add('flex', 'items-start', 'gap-3');
+        montarSanfona(caixa, cabecalho, filhos.slice(1), caixa.dataset.sanfona);
+      });
+      // blocos sem cabeçalho: ganham uma moldura com título
+      raiz.querySelectorAll('[data-sanfona-wrap]').forEach((el) => {
+        if (el.dataset.pronta) return;
+        el.dataset.pronta = '1';
+        const moldura = document.createElement('section');
+        moldura.className = 'bg-white rounded-2xl border border-cacau-200/80 p-5';
+        const cab = document.createElement('div');
+        cab.className = 'flex items-center gap-3';
+        cab.innerHTML = `<h2 class="text-base font-extrabold text-cacau-900">${escapeHtml(el.dataset.titulo || '')}</h2>`;
+        el.parentNode.insertBefore(moldura, el);
+        moldura.appendChild(cab);
+        moldura.appendChild(el);
+        el.classList.remove('bg-white', 'rounded-2xl', 'border', 'border-cacau-200/80', 'p-5');
+        el.classList.add('mt-4');
+        el.querySelectorAll(':scope > section').forEach((sec) => sec.classList.remove('max-w-3xl'));
+        montarSanfona(moldura, cab, [el], el.dataset.sanfonaWrap);
+      });
+    }
+
+    function abrirSanfona(chave) {
+      guardarSanfona(chave, true);
+      const caixa = document.querySelector(`[data-sanfona="${chave}"], [data-sanfona-wrap="${chave}"]`);
+      if (caixa) {
+        const alvo = caixa.dataset.sanfona ? caixa : caixa.parentElement;
+        const cab = alvo.querySelector('[aria-expanded]');
+        if (cab && cab.getAttribute('aria-expanded') !== 'true') cab.click();
+        alvo.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+
+    function alternarVerSenha() {
+      const inp = document.getElementById('login-password');
+      if (!inp) return;
+      const mostrar = inp.type === 'password';
+      inp.type = mostrar ? 'text' : 'password';
+      document.getElementById('ico-olho')?.classList.toggle('hidden', mostrar);
+      document.getElementById('ico-olho-fechado')?.classList.toggle('hidden', !mostrar);
+      const b = document.getElementById('btn-ver-senha');
+      if (b) { b.setAttribute('aria-label', mostrar ? 'Esconder senha' : 'Mostrar senha'); b.title = b.getAttribute('aria-label'); }
+      inp.focus();
+    }
+
     function renderMainContent() {
+      desenharTela();
+      aplicarSanfonas();
+    }
+
+    function desenharTela() {
       const container = document.getElementById('main-content');
       if (!container) return;
 
@@ -3004,8 +3098,9 @@
 
         ${renderCatalogSyncBanner()}
 
-        <form onsubmit="createProduct(event)" class="bg-white rounded-2xl border border-cacau-200/80 p-5 space-y-3">
-          <div class="text-xs font-extrabold uppercase tracking-wider text-marrom">Novo produto</div>
+        ${renderCatalogSyncSection()}
+
+        <form data-sanfona-wrap="novo-produto" data-titulo="Cadastrar produto à mão" onsubmit="createProduct(event)" class="bg-white rounded-2xl border border-cacau-200/80 p-5 space-y-3">
           <div class="grid grid-cols-1 sm:grid-cols-[96px_1fr] gap-4">
             <div>
               <div id="new-prod-preview" class="w-24 h-24 rounded-2xl border-2 border-dashed border-caramelo-300 bg-caramelo-50 overflow-hidden flex items-center justify-center">
@@ -3568,17 +3663,46 @@
           <div>
             <span class="text-[11px] font-extrabold uppercase tracking-wider text-caramelo-600">Fornecedor / Equipe</span>
             <h1 class="text-2xl font-black text-cacau-900 tracking-tight mt-0.5">Configurações</h1>
-            <p class="text-xs text-cacau-500 mt-0.5">Folha de fechamento personalizada e backup para o Google Planilhas.</p>
+            <p class="text-xs text-cacau-500 mt-0.5">Toque em cada item para abrir ou fechar.</p>
           </div>
         </div>
 
-        ${renderNotificacaoCard('fornecedor')}
-
-        ${renderCatalogSyncSection()}
-
         ${renderSheetSettingsSection()}
 
-        <section class="bg-white rounded-2xl border border-cacau-200/80 p-5 sm:p-6 space-y-4">
+        <section data-sanfona="gasto" class="bg-white rounded-2xl border border-cacau-200/80 overflow-hidden">
+          <div class="p-5 border-b border-cacau-100">
+            <h2 class="text-base font-extrabold text-cacau-900">Gasto do mês por cliente</h2>
+            <p class="text-[11px] text-cacau-500">${escapeHtml(monthLabel(mk))} — é isso que vai para a aba "Clientes" e "Resumo Mensal" da planilha.</p>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead>
+                <tr class="bg-cacau-50/80 text-[11px] font-extrabold uppercase tracking-wider text-cacau-500">
+                  <th class="py-3 px-4">Cliente</th>
+                  <th class="py-3 px-4 text-right">Pedidos no mês</th>
+                  <th class="py-3 px-4 text-right">Gasto no mês</th>
+                  <th class="py-3 px-4 text-right">Gasto total</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-cacau-100">
+                ${state.clients.map((c) => {
+                  const monthOrders = state.orders.filter((o) => o.clientId === c.id && orderIsActive(o) && monthKeyOf(o.createdAt) === mk);
+                  const totalAll = state.orders.filter((o) => o.clientId === c.id && orderIsActive(o)).reduce((s2, o) => s2 + Number(o.total || 0), 0);
+                  return `
+                    <tr>
+                      <td class="py-3 px-4"><div class="font-bold text-cacau-900">${escapeHtml(c.name)}</div><div class="text-[11px] text-cacau-500">${escapeHtml(c.company)}</div></td>
+                      <td class="py-3 px-4 text-right font-semibold">${monthOrders.length}</td>
+                      <td class="py-3 px-4 text-right font-extrabold text-marrom">${formatBRL(clientMonthSpent(c.id, mk))}</td>
+                      <td class="py-3 px-4 text-right font-semibold">${formatBRL(totalAll)}</td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section data-sanfona="backup" class="bg-white rounded-2xl border border-cacau-200/80 p-5 sm:p-6 space-y-4">
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="flex items-center gap-3">
               <div class="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center">
@@ -3617,40 +3741,7 @@
           <p class="text-[11px] text-cacau-500">Os arquivos CSV servem como cópia extra: dá para abrir no Google Planilhas (Arquivo → Importar) ou no Excel.</p>
         </section>
 
-        <section class="bg-white rounded-2xl border border-cacau-200/80 overflow-hidden">
-          <div class="p-5 border-b border-cacau-100">
-            <h2 class="text-base font-extrabold text-cacau-900">Gasto do mês por cliente</h2>
-            <p class="text-[11px] text-cacau-500">${escapeHtml(monthLabel(mk))} — é isso que vai para a aba "Clientes" e "Resumo Mensal" da planilha.</p>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-              <thead>
-                <tr class="bg-cacau-50/80 text-[11px] font-extrabold uppercase tracking-wider text-cacau-500">
-                  <th class="py-3 px-4">Cliente</th>
-                  <th class="py-3 px-4 text-right">Pedidos no mês</th>
-                  <th class="py-3 px-4 text-right">Gasto no mês</th>
-                  <th class="py-3 px-4 text-right">Gasto total</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-cacau-100">
-                ${state.clients.map((c) => {
-                  const monthOrders = state.orders.filter((o) => o.clientId === c.id && orderIsActive(o) && monthKeyOf(o.createdAt) === mk);
-                  const totalAll = state.orders.filter((o) => o.clientId === c.id && orderIsActive(o)).reduce((s2, o) => s2 + Number(o.total || 0), 0);
-                  return `
-                    <tr>
-                      <td class="py-3 px-4"><div class="font-bold text-cacau-900">${escapeHtml(c.name)}</div><div class="text-[11px] text-cacau-500">${escapeHtml(c.company)}</div></td>
-                      <td class="py-3 px-4 text-right font-semibold">${monthOrders.length}</td>
-                      <td class="py-3 px-4 text-right font-extrabold text-marrom">${formatBRL(clientMonthSpent(c.id, mk))}</td>
-                      <td class="py-3 px-4 text-right font-semibold">${formatBRL(totalAll)}</td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="bg-white rounded-2xl border border-cacau-200/80 p-5 sm:p-6 space-y-4">
+        <section data-sanfona="backup-como" class="bg-white rounded-2xl border border-cacau-200/80 p-5 sm:p-6 space-y-4">
           <div>
             <h2 class="text-base font-extrabold text-cacau-900">Como conectar (só precisa fazer uma vez)</h2>
             <p class="text-[11px] text-cacau-500">Leva uns 5 minutos. É mais fácil fazer pelo computador.</p>
@@ -3671,6 +3762,8 @@
           </div>
           <p class="text-[11px] text-cacau-500">Se um dia você alterar o código, faça <strong>Implantar → Gerenciar implantações → editar (lápis) → Versão: Nova versão → Implantar</strong> para a URL continuar a mesma.</p>
         </section>
+
+        <div data-sanfona-wrap="notificacao" data-titulo="Aviso de pedido novo neste aparelho">${renderNotificacaoCard('fornecedor')}</div>
       `;
     }
 
@@ -4008,7 +4101,7 @@
           <input id="sheet-${id}" type="checkbox" ${checked ? 'checked' : ''} class="w-4 h-4 accent-[#9B6031]" /> ${label}
         </label>`;
       return `
-        <section class="bg-white rounded-2xl border border-cacau-200/80 p-5 sm:p-6 space-y-4">
+        <section data-sanfona="folha" class="bg-white rounded-2xl border border-cacau-200/80 p-5 sm:p-6 space-y-4">
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 class="text-base font-extrabold text-cacau-900">Folha de fechamento (personalização)</h2>
@@ -4550,7 +4643,7 @@
         return `
           <div class="rounded-2xl border border-dashed border-caramelo-300 bg-caramelo-50/60 p-4 flex flex-wrap items-center justify-between gap-3">
             <div class="text-xs text-cacau-700"><strong>Dica:</strong> cadastre seus produtos numa planilha do Google e o sistema puxa tudo sozinho.</div>
-            <button type="button" onclick="switchSubTab('entrepreneur', 'settings')" class="px-4 py-2 rounded-xl border border-caramelo-300 bg-white hover:bg-caramelo-50 text-xs font-bold text-marrom">Conectar planilha</button>
+            <button type="button" onclick="abrirSanfona('catalogo')" class="px-4 py-2 rounded-xl border border-caramelo-300 bg-white hover:bg-caramelo-50 text-xs font-bold text-marrom">Conectar planilha</button>
           </div>`;
       }
       const pill = catalogStatusPill();
@@ -4580,7 +4673,7 @@
         'Cole o link no campo <strong>Link da planilha de produtos</strong> aqui em cima, clique em <strong>Salvar</strong> e depois em <strong>Sincronizar agora</strong>. Se aparecer erro de leitura, na planilha vá em <strong>Arquivo → Compartilhar → Publicar na Web</strong>, escolha a aba dos produtos e <strong>Valores separados por vírgula (.csv)</strong>, clique em <strong>Publicar</strong>, copie o link gerado e cole no campo no lugar do outro.'
       ];
       return `
-        <section class="bg-white rounded-2xl border border-cacau-200/80 p-5 sm:p-6 space-y-4">
+        <section data-sanfona="catalogo" class="bg-white rounded-2xl border border-cacau-200/80 p-5 sm:p-6 space-y-4">
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="flex items-center gap-3">
               <div class="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center">
@@ -5250,7 +5343,9 @@
       setLoginBusy(false);
       if (ok) {
         const pass = document.getElementById('login-password');
-        if (pass) pass.value = '';
+        if (pass) { pass.value = ''; pass.type = 'password'; }
+        document.getElementById('ico-olho')?.classList.remove('hidden');
+        document.getElementById('ico-olho-fechado')?.classList.add('hidden');
         showToast('Bem-vindo(a) à Família Enxovais!', 'success');
       }
     }
