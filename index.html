@@ -203,16 +203,21 @@
           Bom te ver de novo.
         </h2>
         <p class="text-[12px] text-cacau-500 mt-1.5 leading-snug">
-          Entre com o usuário e a senha que a Família Enxovais criou para você.
+          <span id="login-ajuda">Entre com o usuário e a senha que a Família Enxovais criou para você.</span>
         </p>
 
         <div id="aviso-config" class="hidden mt-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-800 leading-snug">
           <strong>Sistema ainda não configurado.</strong> Abra o arquivo <code>config.js</code> e cole o endereço e a chave do Supabase (veja o LEIA-ME).
         </div>
 
-        <form id="login-form" onsubmit="handleLoginSubmit(event)" class="mt-5 space-y-4">
+        <div class="mt-5 grid grid-cols-2 gap-1 p-1 rounded-2xl bg-caramelo-50 border border-caramelo-100" role="tablist" aria-label="Tipo de acesso">
+          <button id="lado-cliente" type="button" role="tab" onclick="escolherLadoLogin('cliente')" class="py-2.5 rounded-xl text-xs font-bold transition">Sou cliente</button>
+          <button id="lado-equipe" type="button" role="tab" onclick="escolherLadoLogin('equipe')" class="py-2.5 rounded-xl text-xs font-bold transition">Fornecedor / Equipe</button>
+        </div>
+
+        <form id="login-form" onsubmit="handleLoginSubmit(event)" class="mt-4 space-y-4">
           <div>
-            <label for="login-email" class="block text-xs font-bold text-cacau-900 mb-1.5">Usuário</label>
+            <label id="login-label" for="login-email" class="block text-xs font-bold text-cacau-900 mb-1.5">Usuário</label>
             <input id="login-email" type="text" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="seu usuário" class="w-full rounded-xl bg-caramelo-50 border border-caramelo-100 focus:border-caramelo-400 focus:bg-white focus:ring-2 focus:ring-caramelo-200 px-4 py-3 text-[13px] font-medium text-cacau-900 focus:outline-none transition" />
           </div>
 
@@ -801,7 +806,7 @@
       const equipe = isFornecedor();
       ['tab-role-client', 'm-tab-client'].forEach((id) => {
         const box = document.getElementById(id)?.parentElement;
-        if (box) box.style.display = equipe ? '' : 'none';
+        if (box) box.style.display = 'none';
       });
       const roles = ['client', 'entrepreneur'];
       roles.forEach((r) => {
@@ -5177,6 +5182,8 @@
       if (txt) txt.textContent = busy ? (texto || 'Entrando...') : (state.authMode === 'signup' ? 'Criar minha senha' : 'Entrar');
     }
 
+    document.addEventListener('DOMContentLoaded', () => escolherLadoLogin(ladoLogin()));
+
     function toggleAuthMode() {
       state.authMode = 'login';
       setLoginBusy(false);
@@ -5188,6 +5195,31 @@
       return v.includes('@') ? v : `${v}@clientes.${LOJA_ID}.app`;
     }
 
+    function ladoLogin() {
+      try { return localStorage.getItem('fe_lado_login') === 'equipe' ? 'equipe' : 'cliente'; } catch (e) { return 'cliente'; }
+    }
+
+    function escolherLadoLogin(lado) {
+      try { localStorage.setItem('fe_lado_login', lado); } catch (e) { /* nada */ }
+      const equipe = lado === 'equipe';
+      const on = 'bg-marrom text-white shadow-sm';
+      const off = 'text-cacau-600 hover:text-cacau-900 hover:bg-white/70';
+      const bc = document.getElementById('lado-cliente');
+      const be = document.getElementById('lado-equipe');
+      if (bc) { bc.className = `py-2.5 rounded-xl text-xs font-bold transition ${equipe ? off : on}`; bc.setAttribute('aria-selected', String(!equipe)); }
+      if (be) { be.className = `py-2.5 rounded-xl text-xs font-bold transition ${equipe ? on : off}`; be.setAttribute('aria-selected', String(equipe)); }
+      const lbl = document.getElementById('login-label');
+      if (lbl) lbl.textContent = equipe ? 'E-mail' : 'Usuário';
+      const ajuda = document.getElementById('login-ajuda');
+      if (ajuda) ajuda.textContent = equipe ? 'Entre com o e-mail e a senha da equipe.' : 'Entre com o usuário e a senha que a Família Enxovais criou para você.';
+      const inp = document.getElementById('login-email');
+      if (inp) {
+        inp.type = equipe ? 'email' : 'text';
+        inp.placeholder = equipe ? 'email@exemplo.com' : 'seu usuário';
+        inp.autocomplete = equipe ? 'email' : 'username';
+      }
+    }
+
     async function handleLoginSubmit(e) {
       e.preventDefault();
       if (!sb) {
@@ -5197,6 +5229,15 @@
       const login = (document.getElementById('login-email')?.value || '').trim();
       const senha = document.getElementById('login-password')?.value || '';
       if (!login || !senha) return;
+      const lado = ladoLogin();
+      if (lado === 'equipe' && !login.includes('@')) {
+        showToast('Na aba Fornecedor / Equipe, digite o e-mail completo. Cliente? Toque em "Sou cliente".', 'warning');
+        return;
+      }
+      if (lado === 'cliente' && login.includes('@')) {
+        showToast('Cliente entra com o usuário, não com e-mail. Equipe? Toque em "Fornecedor / Equipe".', 'warning');
+        return;
+      }
       setLoginBusy(true);
       const { data, error } = await sb.auth.signInWithPassword({ email: loginParaEmail(login), password: senha });
       if (error) {
@@ -5205,7 +5246,7 @@
         showToast(msg === 'E-mail ou senha incorretos.' ? 'Usuário ou senha incorretos.' : msg, 'error');
         return;
       }
-      const ok = await entrarComSessao(data.user);
+      const ok = await entrarComSessao(data.user, lado);
       setLoginBusy(false);
       if (ok) {
         const pass = document.getElementById('login-password');
@@ -5245,7 +5286,7 @@
       if (!state.isAuthenticated && data.user) await entrarComSessao(data.user);
     }
 
-    async function entrarComSessao(user) {
+    async function entrarComSessao(user, ladoEscolhido) {
       remote.user = user;
       let perfil = null;
       try {
@@ -5271,9 +5312,20 @@
         remote.user = null;
         return false;
       }
+      if (ladoEscolhido) {
+        const ehEquipe = perfil.papel === 'fornecedor';
+        if (ehEquipe !== (ladoEscolhido === 'equipe')) {
+          await sb.auth.signOut();
+          remote.user = null;
+          showToast(ehEquipe
+            ? 'Este acesso é da equipe. Toque em "Fornecedor / Equipe" e entre de novo.'
+            : 'Este acesso é de cliente. Toque em "Sou cliente" e entre de novo.', 'warning');
+          return false;
+        }
+      }
       remote.perfil = perfil;
       if (perfil.papel === 'fornecedor') {
-        if (!['client', 'entrepreneur'].includes(state.activeRole) || state.lastUserId !== user.id) state.activeRole = 'entrepreneur';
+        state.activeRole = 'entrepreneur';
       } else {
         state.activeRole = 'client';
         state.activeClientId = perfil.cliente_id;
