@@ -3410,50 +3410,212 @@
     // FORNECEDOR — CONFIGURAÇÕES / BACKUP GOOGLE PLANILHAS
     // =====================================================================
     const APPS_SCRIPT_CODE = [
-      '// Backup Família Enxovais B2B -> Google Planilhas',
-      '// Cole este código em Extensões > Apps Script e implante como "App da Web".',
-      'function doPost(e) {',
-      '  var data = JSON.parse(e.postData.contents);',
-      '  var ss = SpreadsheetApp.getActiveSpreadsheet();',
-      "  escreverAba(ss, 'Pedidos', data.pedidos);",
-      "  escreverAba(ss, 'Resumo Mensal', data.resumoMensal);",
-      "  escreverAba(ss, 'Clientes', data.clientes);",
-      "  escreverAba(ss, 'Produtos', data.produtos);",
-      "  escreverAba(ss, 'Último Backup', [['Data do backup', 'Loja'], [data.geradoEm, data.loja]]);",
-      '  return ContentService.createTextOutput(JSON.stringify({ ok: true }))',
-      '    .setMimeType(ContentService.MimeType.JSON);',
-      '}',
-      '',
-      'function doGet() {',
+      "// Backup Família Enxovais B2B -> Google Planilhas (com o visual do sistema)",
+      "// Cole este código em Extensões > Apps Script e implante como \"App da Web\".",
+      "var COR = {",
+      "  marrom: '#9B6031', escuro: '#7E4C25', caramelo: '#E4A46D', claro: '#FDF6EE', creme: '#FCF8F3',",
+      "  linha: '#EEDFCF', texto: '#3A2717', suave: '#9C7F65', branco: '#FFFFFF',",
+      "  verde: '#047857', verdeFundo: '#ECFDF5', vermelho: '#BE123C', vermelhoFundo: '#FFF1F2',",
+      "  amarelo: '#92400E', amareloFundo: '#FEF3C7', azul: '#1D4ED8', azulFundo: '#EFF6FF'",
+      "};",
+      "var FONTE = 'Montserrat';",
+      "var MOEDA = 'R$ #,##0.00';",
+      "",
+      "function doPost(e) {",
+      "  var data = JSON.parse(e.postData.contents);",
+      "  var ss = SpreadsheetApp.getActiveSpreadsheet();",
+      "  escreverPainel(ss, data);",
+      "  escreverTabela(ss, 'Em Aberto', data.emAberto, { total: true, destaque: 'Saldo em Aberto' });",
+      "  escreverTabela(ss, 'Pedidos', data.pedidos, { filtro: true });",
+      "  escreverTabela(ss, 'Resumo Mensal', data.resumoMensal, { filtro: true, destaque: 'Em Aberto no Mês' });",
+      "  escreverTabela(ss, 'Clientes', data.clientes, { filtro: true, destaque: 'Saldo em Aberto' });",
+      "  escreverTabela(ss, 'Produtos', data.produtos, { filtro: true });",
+      "  var ordem = ['Painel', 'Em Aberto', 'Pedidos', 'Resumo Mensal', 'Clientes', 'Produtos'];",
+      "  ordem.forEach(function (nome, i) {",
+      "    var aba = ss.getSheetByName(nome);",
+      "    if (aba) { ss.setActiveSheet(aba); ss.moveActiveSheet(i + 1); }",
+      "  });",
+      "  ['Último Backup', 'Página1', 'Sheet1', 'Planilha1'].forEach(function (nome) {",
+      "    var aba = ss.getSheetByName(nome);",
+      "    if (aba && ss.getSheets().length > 1) ss.deleteSheet(aba);",
+      "  });",
+      "  ss.setActiveSheet(ss.getSheetByName('Painel'));",
+      "  return ContentService.createTextOutput(JSON.stringify({ ok: true }))",
+      "    .setMimeType(ContentService.MimeType.JSON);",
+      "}",
+      "",
+      "function doGet() {",
       "  return ContentService.createTextOutput('Backup Família Enxovais ativo.');",
-      '}',
-      '',
-      'function escreverAba(ss, nome, linhas) {',
-      '  var aba = ss.getSheetByName(nome) || ss.insertSheet(nome);',
-      '  aba.clear();',
-      '  if (!linhas || !linhas.length) return;',
-      '  var colunas = linhas[0].length;',
-      '  aba.getRange(1, 1, linhas.length, colunas).setValues(linhas);',
-      '  aba.getRange(1, 1, 1, colunas).setFontWeight("bold").setBackground("#9B6031").setFontColor("#ffffff");',
-      '  aba.setFrozenRows(1);',
-      '  for (var c = 0; c < colunas; c++) {',
-      '    var titulo = String(linhas[0][c]);',
-      '    if (/Valor|Total|Gasto|Saldo|Preço/i.test(titulo) && linhas.length > 1) {',
-      '      aba.getRange(2, c + 1, linhas.length - 1, 1).setNumberFormat("R$ #,##0.00");',
-      '    }',
-      '  }',
-      '  aba.autoResizeColumns(1, colunas);',
-      '}'
+      "}",
+      "",
+      "function prepararAba(ss, nome) {",
+      "  var aba = ss.getSheetByName(nome) || ss.insertSheet(nome);",
+      "  aba.getBandings().forEach(function (b) { b.remove(); });",
+      "  var filtro = aba.getFilter();",
+      "  if (filtro) filtro.remove();",
+      "  aba.getRange(1, 1, aba.getMaxRows(), aba.getMaxColumns()).breakApart();",
+      "  aba.clear();",
+      "  aba.clearConditionalFormatRules();",
+      "  aba.setFrozenRows(0);",
+      "  aba.setHiddenGridlines(true);",
+      "  aba.setTabColor(COR.marrom);",
+      "  return aba;",
+      "}",
+      "",
+      "function escreverTabela(ss, nome, linhas, opcoes) {",
+      "  opcoes = opcoes || {};",
+      "  var aba = prepararAba(ss, nome);",
+      "  if (!linhas || !linhas.length) return aba;",
+      "  var colunas = linhas[0].length;",
+      "  var n = linhas.length;",
+      "  if (opcoes.total && n > 1) {",
+      "    var tot = linhas[0].map(function (t, c) {",
+      "      if (c === 0) return 'TOTAL';",
+      "      if (/Saldo|Valor|Total|Gasto|Em Aberto/i.test(String(t))) {",
+      "        return linhas.slice(1).reduce(function (s, l) { return s + (Number(l[c]) || 0); }, 0);",
+      "      }",
+      "      if (/Pedidos/i.test(String(t))) {",
+      "        return linhas.slice(1).reduce(function (s, l) { return s + (Number(l[c]) || 0); }, 0);",
+      "      }",
+      "      return '';",
+      "    });",
+      "    linhas = linhas.concat([tot]);",
+      "    n = linhas.length;",
+      "  }",
+      "  var tudo = aba.getRange(1, 1, n, colunas);",
+      "  tudo.setValues(linhas);",
+      "  tudo.setFontFamily(FONTE).setFontSize(10).setFontColor(COR.texto).setVerticalAlignment('middle');",
+      "",
+      "  var cab = aba.getRange(1, 1, 1, colunas);",
+      "  cab.setBackground(COR.marrom).setFontColor(COR.branco).setFontWeight('bold').setFontSize(10)",
+      "    .setWrap(true).setHorizontalAlignment('center');",
+      "  aba.setRowHeight(1, 38);",
+      "  aba.setFrozenRows(1);",
+      "",
+      "  if (n > 1) {",
+      "    var corpo = aba.getRange(1, 1, opcoes.total ? n - 1 : n, colunas);",
+      "    var faixa = corpo.applyRowBanding();",
+      "    faixa.setHeaderRowColor(COR.marrom).setFirstRowColor(COR.branco).setSecondRowColor(COR.claro);",
+      "    aba.setRowHeights(2, n - 1, 26);",
+      "    aba.getRange(1, 1, n, colunas)",
+      "      .setBorder(true, true, true, true, false, true, COR.linha, SpreadsheetApp.BorderStyle.SOLID);",
+      "  }",
+      "",
+      "  var regras = [];",
+      "  for (var c = 0; c < colunas; c++) {",
+      "    var titulo = String(linhas[0][c]);",
+      "    if (n < 2) break;",
+      "    var linhasDados = opcoes.total ? n - 2 : n - 1;",
+      "    var col = aba.getRange(2, c + 1, n - 1, 1);",
+      "    var colDados = linhasDados > 0 ? aba.getRange(2, c + 1, linhasDados, 1) : null;",
+      "    if (/Quantidade|Peças|Estoque|Nº/i.test(titulo)) {",
+      "      col.setNumberFormat('0').setHorizontalAlignment('center');",
+      "    } else if (/Valor|Total|Gasto|Saldo|Preço|Em Aberto|Pago no/i.test(titulo)) {",
+      "      col.setNumberFormat(MOEDA).setHorizontalAlignment('right');",
+      "    } else if (/Data|Mês|Pedido|Código|SKU|Situação|Status|Modalidade|Entrega|Pago\\?|Item Cancelado|Usuário/i.test(titulo)) {",
+      "      col.setHorizontalAlignment('center');",
+      "    }",
+      "    if (titulo === opcoes.destaque && colDados) {",
+      "      colDados.setFontWeight('bold');",
+      "      regras.push(SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0)",
+      "        .setFontColor(COR.vermelho).setBackground(COR.vermelhoFundo).setRanges([colDados]).build());",
+      "      regras.push(SpreadsheetApp.newConditionalFormatRule().whenNumberEqualTo(0)",
+      "        .setFontColor(COR.verde).setRanges([colDados]).build());",
+      "    }",
+      "    if (/^(Status do Pedido|Situação|Pago\\?|Item Cancelado)$/.test(titulo) && colDados) {",
+      "      var etiquetas = [",
+      "        ['Novo', COR.azul, COR.azulFundo], ['Em separação', COR.amarelo, COR.amareloFundo],",
+      "        ['Pronto para retirar', COR.verde, COR.verdeFundo], ['Entregue', COR.escuro, COR.claro],",
+      "        ['Cancelado', COR.vermelho, COR.vermelhoFundo], ['Bloqueado', COR.vermelho, COR.vermelhoFundo],",
+      "        ['Ativo', COR.verde, COR.verdeFundo], ['Sim', COR.verde, COR.verdeFundo], ['Não', COR.vermelho, COR.vermelhoFundo]",
+      "      ];",
+      "      if (titulo === 'Item Cancelado') etiquetas = [['Sim', COR.vermelho, COR.vermelhoFundo]];",
+      "      etiquetas.forEach(function (e) {",
+      "        regras.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(e[0])",
+      "          .setFontColor(e[1]).setBackground(e[2]).setBold(true).setRanges([colDados]).build());",
+      "      });",
+      "    }",
+      "  }",
+      "  aba.setConditionalFormatRules(regras);",
+      "",
+      "  if (opcoes.total && n > 1) {",
+      "    aba.getRange(n, 1, 1, colunas).setBackground(COR.escuro).setFontColor(COR.branco).setFontWeight('bold');",
+      "    aba.setRowHeight(n, 30);",
+      "  }",
+      "  if (opcoes.filtro && n > 1) aba.getRange(1, 1, n, colunas).createFilter();",
+      "",
+      "  aba.autoResizeColumns(1, colunas);",
+      "  for (var k = 1; k <= colunas; k++) {",
+      "    var w = aba.getColumnWidth(k) + 24;",
+      "    aba.setColumnWidth(k, Math.max(90, Math.min(w, 320)));",
+      "  }",
+      "  return aba;",
+      "}",
+      "",
+      "function escreverPainel(ss, data) {",
+      "  var aba = prepararAba(ss, 'Painel');",
+      "  var p = data.painel || {};",
+      "  aba.getRange(1, 1, 40, 8).setFontFamily(FONTE).setFontColor(COR.texto).setBackground(COR.creme).setVerticalAlignment('middle');",
+      "  aba.setColumnWidth(1, 24);",
+      "  aba.setColumnWidth(2, 96);",
+      "  [3, 4, 5, 6].forEach(function (c) { aba.setColumnWidth(c, 190); });",
+      "  aba.setColumnWidth(7, 24);",
+      "  aba.setRowHeight(1, 18);",
+      "  aba.setRowHeights(2, 2, 40);",
+      "",
+      "  aba.getRange(2, 2, 2, 1).merge();",
+      "  if (p.logo) aba.getRange(2, 2).setFormula('=IMAGE(\"' + p.logo + '\")');",
+      "  aba.getRange(2, 3, 1, 4).merge().setValue(data.loja || 'Família Enxovais')",
+      "    .setFontSize(22).setFontWeight('bold').setFontColor(COR.marrom);",
+      "  aba.getRange(3, 3, 1, 4).merge().setValue('Painel do Sistema B2B  •  atualizado em ' + (data.geradoEm || ''))",
+      "    .setFontSize(10).setFontColor(COR.suave);",
+      "  aba.getRange(4, 2, 1, 5).setBorder(null, null, true, null, null, null, COR.caramelo, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);",
+      "",
+      "  var kpis = p.kpis || [];",
+      "  aba.setRowHeight(5, 16);",
+      "  aba.setRowHeight(6, 30);",
+      "  aba.setRowHeight(7, 46);",
+      "  kpis.slice(0, 4).forEach(function (k, i) {",
+      "    var col = 3 + i;",
+      "    var rot = aba.getRange(6, col);",
+      "    var val = aba.getRange(7, col);",
+      "    rot.setValue(k[0]).setFontSize(9).setFontWeight('bold').setFontColor(COR.suave)",
+      "      .setBackground(COR.branco).setHorizontalAlignment('center');",
+      "    val.setValue(k[1]).setFontSize(18).setFontWeight('bold')",
+      "      .setFontColor(k[3] === 'alerta' && Number(k[1]) > 0 ? COR.vermelho : COR.marrom)",
+      "      .setBackground(COR.branco).setHorizontalAlignment('center');",
+      "    if (k[2] === 'moeda') val.setNumberFormat(MOEDA); else val.setNumberFormat('0');",
+      "    aba.getRange(6, col, 2, 1).setBorder(true, true, true, true, null, null, COR.linha, SpreadsheetApp.BorderStyle.SOLID);",
+      "  });",
+      "  aba.getRange(6, 2, 2, 1).merge().setValue('Resumo').setFontSize(10).setFontWeight('bold')",
+      "    .setFontColor(COR.branco).setBackground(COR.marrom).setHorizontalAlignment('center');",
+      "",
+      "  var guia = p.guia || [];",
+      "  aba.setRowHeight(8, 18);",
+      "  aba.getRange(9, 2, 1, 5).merge().setValue('O que tem em cada aba').setFontSize(11).setFontWeight('bold').setFontColor(COR.marrom);",
+      "  guia.forEach(function (g, i) {",
+      "    var r = 10 + i;",
+      "    aba.setRowHeight(r, 24);",
+      "    aba.getRange(r, 2).setValue(g[0]).setFontWeight('bold').setFontColor(COR.escuro).setFontSize(9);",
+      "    aba.getRange(r, 3, 1, 4).merge().setValue(g[1]).setFontSize(9).setFontColor(COR.texto);",
+      "  });",
+      "  var fim = 11 + guia.length;",
+      "  aba.getRange(fim, 2, 1, 5).merge()",
+      "    .setValue('Cópia automática para consulta. Os dados oficiais ficam no sistema; editar aqui não altera o sistema.')",
+      "    .setFontSize(8).setFontStyle('italic').setFontColor(COR.suave);",
+      "  return aba;",
+      "}"
     ].join('\n');
 
     function buildBackupData() {
       const clientsById = Object.fromEntries(state.clients.map((c) => [c.id, c]));
       const sorted = [...state.orders].sort((a, b) => parseStamp(a.createdAt) - parseStamp(b.createdAt));
       const mkNow = currentMonthKey();
+      const n2 = (v) => Number(Number(v || 0).toFixed(2));
 
       const pedidos = [[
         'Data', 'Mês', 'Pedido', 'Código Cliente', 'Cliente', 'Empresa', 'Produto', 'Tamanho', 'Cor', 'SKU',
-        'Quantidade', 'Valor Unitário', 'Valor Total', 'Item Cancelado', 'Status do Pedido', 'Modalidade', 'Quitado', 'Referência'
+        'Quantidade', 'Valor Unitário', 'Valor Total', 'Item Cancelado', 'Status do Pedido', 'Modalidade', 'Pago?', 'Referência'
       ]];
       sorted.forEach((o) => {
         const c = clientsById[o.clientId] || {};
@@ -3461,7 +3623,7 @@
           pedidos.push([
             formatStampBR(o.createdAt), monthLabel(monthKeyOf(o.createdAt)), o.id, c.code || '', o.clientName || c.name || '', c.company || '',
             it.name || '', it.variation || '', it.color || '', it.sku || '',
-            Number(it.qty || 0), Number(Number(it.unitPrice || 0).toFixed(2)), Number((Number(it.qty || 0) * Number(it.unitPrice || 0)).toFixed(2)),
+            Number(it.qty || 0), n2(it.unitPrice), n2(Number(it.qty || 0) * Number(it.unitPrice || 0)),
             it.cancelled ? 'Sim' : 'Não', o.status, o.fulfillment, o.settled ? 'Sim' : 'Não', o.reference || ''
           ]);
         });
@@ -3471,41 +3633,75 @@
       sorted.forEach((o) => {
         if (!orderIsActive(o)) return;
         const key = `${monthKeyOf(o.createdAt)}|${o.clientId}`;
-        if (!resumoMap.has(key)) resumoMap.set(key, { mk: monthKeyOf(o.createdAt), clientId: o.clientId, name: o.clientName, pedidos: 0, pecas: 0, total: 0 });
+        if (!resumoMap.has(key)) resumoMap.set(key, { mk: monthKeyOf(o.createdAt), clientId: o.clientId, name: o.clientName, pedidos: 0, pecas: 0, total: 0, aberto: 0 });
         const r = resumoMap.get(key);
         r.pedidos += 1;
         r.pecas += o.items.filter((i) => !i.cancelled).reduce((s, i) => s + Number(i.qty || 0), 0);
         r.total += Number(o.total || 0);
+        if (!o.settled) r.aberto += Number(o.total || 0);
       });
-      const resumoMensal = [['Mês', 'Código Cliente', 'Cliente', 'Empresa', 'Nº de Pedidos', 'Peças', 'Total Gasto no Mês']];
+      const resumoMensal = [['Mês', 'Código Cliente', 'Cliente', 'Empresa', 'Nº de Pedidos', 'Peças', 'Total Gasto no Mês', 'Pago no Mês', 'Em Aberto no Mês']];
       [...resumoMap.values()]
         .sort((a, b) => (b.mk.localeCompare(a.mk)) || String(a.name).localeCompare(String(b.name)))
         .forEach((r) => {
           const c = clientsById[r.clientId] || {};
-          resumoMensal.push([monthLabel(r.mk), c.code || '', c.name || r.name || '', c.company || '', r.pedidos, r.pecas, Number(r.total.toFixed(2))]);
+          resumoMensal.push([monthLabel(r.mk), c.code || '', c.name || r.name || '', c.company || '', r.pedidos, r.pecas, n2(r.total), n2(r.total - r.aberto), n2(r.aberto)]);
         });
 
-      const clientes = [['Código', 'Cliente', 'Empresa', 'E-mail', 'Telefone', 'Entrega', 'Situação', 'Gasto no Mês Atual', 'Gasto Total', 'Saldo em Aberto']];
+      const clientes = [['Código', 'Cliente', 'Empresa', 'Usuário (login)', 'Telefone', 'Entrega', 'Situação', 'Gasto no Mês Atual', 'Gasto Total', 'Saldo em Aberto']];
+      const emAbertoLinhas = [];
+      let totalAberto = 0;
       state.clients.forEach((c) => {
         const cOrders = state.orders.filter((o) => o.clientId === c.id && orderIsActive(o));
         const totalAll = cOrders.reduce((s, o) => s + Number(o.total || 0), 0);
-        const open = cOrders.filter((o) => !o.settled).reduce((s, o) => s + Number(o.total || 0), 0);
+        const abertos = cOrders.filter((o) => !o.settled);
+        const open = abertos.reduce((s, o) => s + Number(o.total || 0), 0);
+        totalAberto += open;
         clientes.push([
-          c.code || '', c.name || '', c.company || '', c.email || '', c.phone || '',
+          c.code || '', c.name || '', c.company || '', c.usuario || '—', c.phone || '',
           c.allowDelivery ? 'Liberada' : 'Só retirada', c.blocked ? 'Bloqueado' : 'Ativo',
-          Number(clientMonthSpent(c.id, mkNow).toFixed(2)), Number(totalAll.toFixed(2)), Number(open.toFixed(2))
+          n2(clientMonthSpent(c.id, mkNow)), n2(totalAll), n2(open)
         ]);
+        if (open > 0.004) {
+          const maisAntigo = abertos.reduce((m, o) => (!m || parseStamp(o.createdAt) < parseStamp(m.createdAt) ? o : m), null);
+          emAbertoLinhas.push({ saldo: open, linha: [
+            c.code || '', c.name || '', c.company || '', c.phone || '', c.blocked ? 'Bloqueado' : 'Ativo',
+            abertos.length, maisAntigo ? formatStampBR(maisAntigo.createdAt).slice(0, 10) : '', n2(open)
+          ] });
+        }
       });
+      const emAberto = [['Código', 'Cliente', 'Empresa', 'Telefone', 'Situação', 'Nº de Pedidos em Aberto', 'Pedido Mais Antigo', 'Saldo em Aberto']]
+        .concat(emAbertoLinhas.sort((a, b) => b.saldo - a.saldo).map((x) => x.linha));
 
       const produtos = [['SKU', 'Produto', 'Categoria', 'Tamanho', 'Cores', 'Preço', 'Estoque']];
       state.products.forEach((p) => {
         const vs = getVariations(p);
         const cores = getColors(p).map((c) => c.name).join(', ');
-        if (vs.length === 0) produtos.push([p.sku, p.name, p.category || '', '', cores, Number(Number(p.price || 0).toFixed(2)), Number(p.stock || 0)]);
-        else vs.forEach((v) => produtos.push([p.sku, p.name, p.category || '', v.name, cores, Number(Number(v.price).toFixed(2)), Number(p.stock || 0)]));
+        if (vs.length === 0) produtos.push([p.sku, p.name, p.category || '', '', cores, n2(p.price), Number(p.stock || 0)]);
+        else vs.forEach((v) => produtos.push([p.sku, p.name, p.category || '', v.name, cores, n2(v.price), Number(p.stock || 0)]));
       });
 
-      return { loja: 'Família Enxovais', geradoEm: formatStampBR(nowStamp()), pedidos, resumoMensal, clientes, produtos };
+      const doMes = state.orders.filter((o) => orderIsActive(o) && monthKeyOf(o.createdAt) === mkNow);
+      let logo = '';
+      try { logo = new URL('icons/icon-512.png', window.location.href).href; } catch (e) { /* nada */ }
+      const painel = {
+        logo: /^https:/.test(logo) ? logo : '',
+        kpis: [
+          ['A RECEBER (EM ABERTO)', n2(totalAberto), 'moeda', 'alerta'],
+          [`VENDAS DE ${monthLabel(mkNow).toUpperCase()}`, n2(doMes.reduce((s, o) => s + Number(o.total || 0), 0)), 'moeda'],
+          ['PEDIDOS NO MÊS', doMes.length, 'numero'],
+          ['CLIENTES ATIVOS', state.clients.filter((c) => !c.blocked).length, 'numero']
+        ],
+        guia: [
+          ['Em Aberto', 'Quem está devendo, do maior saldo para o menor, com o pedido mais antigo em aberto. Use para cobrar.'],
+          ['Pedidos', 'Todos os pedidos, item por item, com situação e se já foi pago.'],
+          ['Resumo Mensal', 'Por mês e por cliente: pedidos, peças, total, quanto foi pago e quanto falta.'],
+          ['Clientes', 'Cadastro, usuário do app, gasto do mês, gasto total e saldo em aberto.'],
+          ['Produtos', 'Tabela de produtos com tamanhos, cores e preços.']
+        ]
+      };
+
+      return { loja: 'Família Enxovais', geradoEm: formatStampBR(nowStamp()), painel, emAberto, pedidos, resumoMensal, clientes, produtos };
     }
 
     function isValidBackupUrl(url) {
@@ -3655,7 +3851,7 @@
         'Em <strong>Executar como</strong> deixe <strong>Eu</strong>. Em <strong>Quem pode acessar</strong> escolha <strong>Qualquer pessoa</strong>. Clique em <strong>Implantar</strong>.',
         'O Google vai pedir permissão: clique em <strong>Autorizar acesso</strong> → escolha sua conta → <strong>Avançado</strong> → <strong>Acessar Backup... (não seguro)</strong> → <strong>Permitir</strong>. (Esse aviso aparece porque o script é seu e não foi publicado; é normal.)',
         'Copie a <strong>URL do app da Web</strong> (começa com https://script.google.com/macros/s/ e termina com <strong>/exec</strong>) e clique em <strong>Concluído</strong>.',
-        'Volte aqui, cole a URL no campo <strong>URL do App da Web</strong>, clique em <strong>Salvar</strong> e depois em <strong>Fazer backup agora</strong>. Abra a planilha: vão aparecer as abas Pedidos, Resumo Mensal, Clientes, Produtos e Último Backup.'
+        'Volte aqui, cole a URL no campo <strong>URL do App da Web</strong>, clique em <strong>Salvar</strong> e depois em <strong>Fazer backup agora</strong>. Abra a planilha: vão aparecer as abas Painel, Em Aberto, Pedidos, Resumo Mensal, Clientes e Produtos, já com as cores do sistema.'
       ];
 
       return `

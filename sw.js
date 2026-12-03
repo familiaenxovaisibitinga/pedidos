@@ -4,7 +4,7 @@
 //  - recebe e mostra as notificações no celular
 //  Quando mudar o sistema, aumente o número da VERSAO abaixo.
 // =====================================================================
-const VERSAO = 'familia-enxovais-v4';
+const VERSAO = 'familia-enxovais-v5';
 const ARQUIVOS = [
   './',
   './index.html',
