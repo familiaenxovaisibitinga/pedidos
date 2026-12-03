@@ -1181,77 +1181,135 @@
       );
     }
 
+    function gruposAbertos() {
+      try { return JSON.parse(localStorage.getItem('fe_grupos_pedidos') || '{}') || {}; } catch (e) { return {}; }
+    }
+
+    function pedidosNaoVistos(lista) {
+      return (lista || state.orders).filter((o) => o.visto === false && o.status !== 'Cancelado');
+    }
+
+    function marcarPedidosVistos(clientId) {
+      let mudou = false;
+      state.orders.forEach((o) => {
+        if (o.clientId === clientId && o.visto === false) { o.visto = true; mudou = true; }
+      });
+      if (mudou) { saveState(); renderSidebar(); }
+      return mudou;
+    }
+
+    function alternarGrupoPedidos(clientId) {
+      const m = gruposAbertos();
+      const abrir = !m[clientId];
+      if (abrir) m[clientId] = true; else delete m[clientId];
+      try { localStorage.setItem('fe_grupos_pedidos', JSON.stringify(m)); } catch (e) { /* nada */ }
+      if (abrir) marcarPedidosVistos(clientId);
+      renderMainContent();
+    }
+
+    function linhaPedidoHtml(o, statusOptions) {
+      const cancelledItemsCount = o.items.filter((i) => i.cancelled).length;
+      const novo = o.visto === false && o.status !== 'Cancelado';
+      return `
+        <tr class="${novo ? 'bg-rose-50' : 'hover:bg-cacau-50/60'}">
+          <td class="py-3.5 px-4 font-extrabold text-cacau-900">
+            #${escapeHtml(o.id)} ${novo ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold uppercase tracking-wider align-middle">Novo</span>' : ''}
+            <div class="text-[11px] font-normal text-cacau-500">${escapeHtml(o.createdAt)} • ${escapeHtml(o.reference || '-')}</div>
+            ${cancelledItemsCount > 0 ? `<div class="text-[10px] font-bold text-rose-600 mt-0.5">${cancelledItemsCount} item(ns) cancelado(s)</div>` : ''}
+          </td>
+          <td class="py-3.5 px-4 font-semibold capitalize text-cacau-700">${escapeHtml(o.fulfillment)}</td>
+          <td class="py-3.5 px-4">
+            <select onchange="changeOrderStatus('${escapeHtml(o.id)}', this.value)" class="rounded-lg border border-cacau-200 bg-white px-2.5 py-1.5 text-xs font-bold text-cacau-800">
+              ${statusOptions.map((st) => `<option value="${st}" ${o.status === st ? 'selected' : ''}>${st}</option>`).join('')}
+            </select>
+          </td>
+          <td class="py-3.5 px-4 text-right font-extrabold text-cacau-900">${formatBRL(o.total)}${o.settled ? '<div class="text-[10px] font-bold text-emerald-700">Pago</div>' : ''}</td>
+          <td class="py-3.5 px-4 text-right">
+            <div class="inline-flex flex-wrap justify-end gap-1.5">
+              <button type="button" onclick="openOrderItemsModal('${escapeHtml(o.id)}')" class="px-2.5 py-1.5 rounded-lg border border-cacau-200 hover:bg-cacau-100 font-bold text-cacau-700">Itens / Cancelar</button>
+              ${o.status !== 'Cancelado' ? `<button type="button" onclick="cancelEntireOrder('${escapeHtml(o.id)}')" class="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 font-bold text-rose-700">Cancelar Pedido</button>` : ''}
+              <button type="button" onclick="openPrintOrder('${escapeHtml(o.id)}')" class="px-2.5 py-1.5 rounded-lg bg-caramelo-400 hover:bg-caramelo-500 font-extrabold text-caramelo-950">Imprimir</button>
+            </div>
+          </td>
+        </tr>`;
+    }
+
     function renderEntrepreneurOrdersView() {
       const statusOptions = ['Em aberto', 'Em separação', 'Pronto para retirar', 'Retirado', 'Entregue', 'Cancelado'];
+      const abertos = gruposAbertos();
+      const porCliente = new Map();
+      state.orders.forEach((o) => {
+        const k = o.clientId || `sem-${o.clientName}`;
+        if (!porCliente.has(k)) porCliente.set(k, []);
+        porCliente.get(k).push(o);
+      });
+      const grupos = [...porCliente.entries()].map(([id, lista]) => {
+        lista.sort((x, y) => parseStamp(y.createdAt) - parseStamp(x.createdAt));
+        const c = state.clients.find((cl) => cl.id === id) || {};
+        const ativos = lista.filter((o) => o.status !== 'Cancelado');
+        return {
+          id, lista, c,
+          nome: c.name || lista[0].clientName || 'Cliente',
+          novos: pedidosNaoVistos(lista).length,
+          andamento: ativos.filter((o) => !['Retirado', 'Entregue'].includes(o.status)).length,
+          aberto: ativos.filter((o) => !o.settled).reduce((t, o) => t + Number(o.total || 0), 0),
+          ultimo: parseStamp(lista[0].createdAt)
+        };
+      }).sort((x, y) => (y.novos > 0) - (x.novos > 0) || y.ultimo - x.ultimo);
+      const totalNovos = grupos.reduce((t, g) => t + g.novos, 0);
+
       return `
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
             <span class="text-[11px] font-extrabold uppercase tracking-wider text-caramelo-600">Fornecedor / Equipe</span>
             <h1 class="text-2xl font-black text-cacau-900 tracking-tight mt-0.5">Pedidos Recebidos</h1>
-            <p class="text-xs text-cacau-500 mt-0.5">Altere o status, cancele itens individuais ou o pedido inteiro e imprima comprovantes.</p>
+            <p class="text-xs text-cacau-500 mt-0.5">Pedidos agrupados por cliente. ${totalNovos ? `<strong class="text-rose-700">${totalNovos} pedido(s) novo(s) ainda não visto(s).</strong>` : 'Toque no cliente para ver os pedidos.'}</p>
           </div>
-          <button type="button" onclick="switchSubTab('entrepreneur', 'closing')" class="px-4 py-2.5 rounded-xl bg-marrom hover:bg-marrom-escuro text-white text-xs font-bold transition">
-            Fechamento &amp; Impressão
-          </button>
+          <button type="button" onclick="switchSubTab('entrepreneur', 'closing')" class="px-4 py-2.5 rounded-xl bg-marrom hover:bg-marrom-escuro text-white text-xs font-bold transition">Fechamento &amp; Impressão</button>
         </div>
 
-        <div class="bg-white rounded-2xl border border-cacau-200/80 overflow-hidden">
-          <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse">
-              <thead>
-                <tr class="bg-cacau-50/80 border-b border-cacau-100 text-[11px] font-extrabold uppercase tracking-wider text-cacau-500">
-                  <th class="py-3 px-4">Pedido</th>
-                  <th class="py-3 px-4">Cliente</th>
-                  <th class="py-3 px-4">Modalidade</th>
-                  <th class="py-3 px-4">Status</th>
-                  <th class="py-3 px-4 text-right">Total</th>
-                  <th class="py-3 px-4 text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-cacau-100 text-xs">
-                ${state.orders.map((o) => {
-                  const cancelledItemsCount = o.items.filter((i) => i.cancelled).length;
-                  return `
-                    <tr class="hover:bg-cacau-50/60">
-                      <td class="py-3.5 px-4 font-extrabold text-cacau-900">
-                        #${escapeHtml(o.id)}
-                        <div class="text-[11px] font-normal text-cacau-500">${escapeHtml(o.createdAt)} • ${escapeHtml(o.reference || '-')}</div>
-                        ${cancelledItemsCount > 0 ? `<div class="text-[10px] font-bold text-rose-600 mt-0.5">${cancelledItemsCount} item(ns) cancelado(s)</div>` : ''}
-                      </td>
-                      <td class="py-3.5 px-4 font-bold text-cacau-800">${escapeHtml(o.clientName)}</td>
-                      <td class="py-3.5 px-4 font-semibold capitalize text-cacau-700">${escapeHtml(o.fulfillment)}</td>
-                      <td class="py-3.5 px-4">
-                        <select
-                          onchange="changeOrderStatus('${escapeHtml(o.id)}', this.value)"
-                          class="rounded-lg border border-cacau-200 bg-white px-2.5 py-1.5 text-xs font-bold text-cacau-800"
-                        >
-                          ${statusOptions.map((st) => `<option value="${st}" ${o.status === st ? 'selected' : ''}>${st}</option>`).join('')}
-                        </select>
-                      </td>
-                      <td class="py-3.5 px-4 text-right font-extrabold text-cacau-900">${formatBRL(o.total)}</td>
-                      <td class="py-3.5 px-4 text-right">
-                        <div class="inline-flex flex-wrap justify-end gap-1.5">
-                          <button type="button" onclick="openOrderItemsModal('${escapeHtml(o.id)}')" class="px-2.5 py-1.5 rounded-lg border border-cacau-200 hover:bg-cacau-100 font-bold text-cacau-700">
-                            Itens / Cancelar
-                          </button>
-                          ${
-                            o.status !== 'Cancelado'
-                              ? `<button type="button" onclick="cancelEntireOrder('${escapeHtml(o.id)}')" class="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 font-bold text-rose-700">
-                                  Cancelar Pedido
-                                </button>`
-                              : ''
-                          }
-                          <button type="button" onclick="openPrintOrder('${escapeHtml(o.id)}')" class="px-2.5 py-1.5 rounded-lg bg-caramelo-400 hover:bg-caramelo-500 font-extrabold text-caramelo-950">
-                            Imprimir
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
+        ${grupos.length === 0 ? '<div class="bg-white rounded-2xl border border-cacau-200/80 p-8 text-center text-xs text-cacau-500">Nenhum pedido ainda.</div>' : ''}
+
+        <div class="space-y-3">
+          ${grupos.map((g) => {
+            const aberto = Boolean(abertos[g.id]);
+            const vermelho = g.novos > 0;
+            return `
+              <section class="rounded-2xl border overflow-hidden ${vermelho ? 'border-rose-400 bg-rose-50 shadow-md shadow-rose-200/60' : 'border-cacau-200/80 bg-white'}" data-grupo-cliente="${escapeHtml(g.id)}">
+                <button type="button" onclick="alternarGrupoPedidos('${escapeHtml(g.id)}')" aria-expanded="${aberto}" class="w-full flex flex-wrap items-center gap-x-4 gap-y-2 px-4 sm:px-5 py-4 text-left ${vermelho ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'hover:bg-cacau-50/70'}">
+                  <span class="min-w-0 flex-1">
+                    <span class="flex items-center gap-2 flex-wrap">
+                      <span class="text-sm font-extrabold ${vermelho ? 'text-white' : 'text-cacau-900'}">${escapeHtml(g.nome)}</span>
+                      ${vermelho ? `<span class="px-2 py-0.5 rounded-full bg-white text-rose-700 text-[10px] font-extrabold uppercase tracking-wider">${g.novos} novo(s)</span>` : ''}
+                    </span>
+                    <span class="block text-[11px] ${vermelho ? 'text-rose-100' : 'text-cacau-500'}">${escapeHtml(g.c.company || '')}${g.c.company ? ' • ' : ''}${g.lista.length} pedido(s)${g.andamento ? ` • ${g.andamento} em andamento` : ''}</span>
+                  </span>
+                  <span class="text-right">
+                    <span class="block text-[10px] font-bold uppercase tracking-wider ${vermelho ? 'text-rose-100' : 'text-cacau-400'}">Em aberto</span>
+                    <span class="block text-sm font-black ${vermelho ? 'text-white' : (g.aberto > 0 ? 'text-marrom' : 'text-emerald-700')}">${formatBRL(g.aberto)}</span>
+                  </span>
+                  <svg class="w-5 h-5 shrink-0 transition-transform ${aberto ? 'rotate-180' : ''} ${vermelho ? 'text-white' : 'text-cacau-400'}" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg>
+                </button>
+                ${aberto ? `
+                  ${vermelho ? `<div class="px-4 sm:px-5 py-2 bg-rose-100 border-b border-rose-200 flex items-center justify-between gap-2 text-[11px] font-bold text-rose-800"><span>Chegou pedido novo enquanto o grupo estava aberto.</span><button type="button" onclick="marcarPedidosVistos('${escapeHtml(g.id)}'); renderMainContent();" class="px-3 py-1.5 rounded-lg bg-white border border-rose-300 hover:bg-rose-50">Marcar como visto</button></div>` : ''}
+                  <div class="overflow-x-auto bg-white">
+                    <table class="w-full text-left border-collapse">
+                      <thead>
+                        <tr class="bg-cacau-50/80 border-b border-cacau-100 text-[11px] font-extrabold uppercase tracking-wider text-cacau-500">
+                          <th class="py-3 px-4">Pedido</th>
+                          <th class="py-3 px-4">Modalidade</th>
+                          <th class="py-3 px-4">Status</th>
+                          <th class="py-3 px-4 text-right">Total</th>
+                          <th class="py-3 px-4 text-right">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-cacau-100 text-xs">
+                        ${g.lista.map((o) => linhaPedidoHtml(o, statusOptions)).join('')}
+                      </tbody>
+                    </table>
+                  </div>` : ''}
+              </section>`;
+          }).join('')}
         </div>
       `;
     }
@@ -2303,7 +2361,7 @@
               </div>
               <div class="flex items-center gap-1 shrink-0">
                 <button type="button" onclick="updateCartItemQty('${escapeHtml(key)}', ${c.qty - 1})" class="w-8 h-8 rounded-full border border-cacau-200 font-bold text-sm">−</button>
-                <span class="w-6 text-center text-xs font-extrabold">${c.qty}</span>
+                <input type="number" inputmode="numeric" pattern="[0-9]*" min="0" max="99999" value="${c.qty}" data-qtd-chave="${escapeHtml(key)}" oninput="digitarQuantidade(this)" onchange="confirmarQuantidade(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onfocus="this.select()" aria-label="Quantidade" class="w-14 h-8 rounded-xl border border-cacau-300 bg-white text-center font-extrabold text-sm text-cacau-900 focus:outline-none focus:ring-2 focus:ring-caramelo-300 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
                 <button type="button" onclick="updateCartItemQty('${escapeHtml(key)}', ${c.qty + 1})" class="w-8 h-8 rounded-full bg-marrom text-white font-bold text-sm">+</button>
               </div>
             </div>
@@ -2348,11 +2406,53 @@
         modal.classList.remove('hidden');
         modal.classList.add('flex');
       }
+      if (!sizes.length && !getColors(prod).length) {
+        setTimeout(() => document.querySelector('#variation-modal-body input[data-qtd-chave]')?.focus(), 60);
+      }
+    }
+
+    // Digitar a quantidade: guarda na hora, sem redesenhar a folha (para o teclado não fechar)
+    function lerQuantidade(el) {
+      const n = parseInt(String(el.value || '').replace(/\D/g, ''), 10);
+      return Number.isFinite(n) ? Math.min(99999, Math.max(0, n)) : 0;
+    }
+
+    function digitarQuantidade(el) {
+      if (getActiveClient()?.blocked) return;
+      const key = el.dataset.qtdChave;
+      const qty = lerQuantidade(el);
+      const item = findCartItem(key);
+      if (qty <= 0) {
+        if (item) state.cart = state.cart.filter((c) => cartKey(c.productId, c.variationId, c.colorId) !== key);
+      } else if (item) item.qty = qty;
+      else {
+        const [productId, variationId, colorId] = String(key).split('|');
+        state.cart.push({ productId, variationId: variationId || null, colorId: colorId || null, qty });
+      }
+      saveState();
+      updateTopRoleTabs();
+      const prod = state.products.find((p) => p.id === state.variationPickerProductId);
+      if (prod) {
+        const tq = document.getElementById('picker-total-qtd');
+        const tv = document.getElementById('picker-total-valor');
+        if (tq) tq.textContent = cartQtyForProduct(prod.id);
+        if (tv) tv.textContent = formatBRL(state.cart.filter((c) => c.productId === prod.id).reduce((t, c) => t + Number(c.qty) * getUnitPrice(prod, c.variationId), 0));
+      }
+    }
+
+    function confirmarQuantidade(el) {
+      digitarQuantidade(el);
+      el.value = lerQuantidade(el);
+      const drawer = document.getElementById('cart-drawer');
+      if (drawer && !drawer.classList.contains('hidden') && !state.variationPickerProductId) renderCartDrawer();
+      if (state.activeRole === 'client' && ['catalog', 'dashboard'].includes(state.activeSubTab.client)) renderMainContent();
     }
 
     function closeVariationPicker() {
+      const estavaAberta = Boolean(state.variationPickerProductId);
       state.variationPickerProductId = null;
       state.pickerSizeId = null;
+      if (estavaAberta) setTimeout(() => { try { refreshAfterCartChange(); } catch (e) { /* nada */ } }, 0);
       const modal = document.getElementById('variation-modal');
       if (modal) {
         modal.classList.add('hidden');
@@ -2382,7 +2482,7 @@
       const stepper = (key, qty) => `
         <div class="flex items-center gap-1.5 shrink-0">
           <button type="button" onclick="updateCartItemQty('${escapeHtml(key)}', ${qty - 1})" ${qty === 0 ? 'disabled' : ''} class="w-9 h-9 rounded-full border border-cacau-200 bg-white font-bold text-cacau-800 disabled:opacity-30" aria-label="Diminuir">−</button>
-          <span class="w-7 text-center font-extrabold text-sm text-cacau-900">${qty}</span>
+          <input type="number" inputmode="numeric" pattern="[0-9]*" min="0" max="99999" value="${qty}" data-qtd-chave="${escapeHtml(key)}" oninput="digitarQuantidade(this)" onchange="confirmarQuantidade(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onfocus="this.select()" aria-label="Quantidade" class="w-16 h-9 rounded-xl border border-cacau-300 bg-white text-center font-extrabold text-sm text-cacau-900 focus:outline-none focus:ring-2 focus:ring-caramelo-300 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
           <button type="button" onclick="updateCartItemQty('${escapeHtml(key)}', ${qty + 1})" class="w-9 h-9 rounded-full bg-marrom hover:bg-marrom-escuro text-white font-bold" aria-label="Aumentar">+</button>
         </div>`;
 
@@ -2446,7 +2546,7 @@
           <div class="min-w-0 flex-1">
             <div class="font-mono text-[10px] tracking-[0.2em] uppercase text-cacau-500">${escapeHtml(prod.sku)}</div>
             <h3 class="text-base font-bold text-cacau-900 leading-snug">${escapeHtml(prod.name)}</h3>
-            <p class="text-[11px] text-cacau-500 mt-0.5">${sizes.length && colors.length ? 'Escolha o tamanho e a quantidade de cada cor' : colors.length ? 'Escolha a quantidade de cada cor' : 'Escolha o tamanho e a quantidade'}</p>
+            <p class="text-[11px] text-cacau-500 mt-0.5">${sizes.length && colors.length ? 'Escolha o tamanho e digite a quantidade de cada cor' : colors.length ? 'Digite a quantidade de cada cor' : sizes.length ? 'Escolha o tamanho e digite a quantidade' : 'Digite a quantidade desejada'}</p>
           </div>
           <button type="button" onclick="closeVariationPicker()" class="p-2 rounded-xl hover:bg-cacau-100 text-cacau-500" aria-label="Fechar">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
@@ -2456,8 +2556,8 @@
         ${rows}
         <div class="sticky -bottom-6 -mx-5 sm:-mx-6 mt-5 px-5 sm:px-6 py-4 bg-white border-t border-cacau-100 flex items-center justify-between gap-2">
           <div class="text-xs text-cacau-500 leading-tight">
-            <div><strong class="text-cacau-900">${totalQty}</strong> peça(s) deste produto</div>
-            <div class="font-mono font-bold text-marrom">${formatBRL(totalValue)}</div>
+            <div><strong id="picker-total-qtd" class="text-cacau-900">${totalQty}</strong> peça(s) deste produto</div>
+            <div id="picker-total-valor" class="font-mono font-bold text-marrom">${formatBRL(totalValue)}</div>
           </div>
           <div class="flex gap-2">
             <button type="button" onclick="closeVariationPicker(); openCartDrawer();" class="px-4 py-2.5 rounded-xl border border-cacau-200 text-xs font-bold text-cacau-700 hover:bg-cacau-50">Ver pedido</button>
@@ -2491,10 +2591,7 @@
       const size = big ? 'w-12 h-12 text-2xl' : 'w-10 h-10 sm:w-12 sm:h-12 text-xl sm:text-2xl';
       const plus = '<svg class="w-1/2 h-1/2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>';
       const cls = `${size} shrink-0 rounded-full bg-marrom hover:bg-marrom-escuro text-white flex items-center justify-center shadow-md shadow-marrom/25 transition`;
-      if (needsPicker(p)) {
-        return `<button type="button" onclick="openVariationPicker('${escapeHtml(p.id)}'${v ? `, '${escapeHtml(v.id)}'` : ''})" class="${cls}" aria-label="Escolher tamanho e cor de ${escapeHtml(p.name)}">${plus}</button>`;
-      }
-      return `<button type="button" onclick="addToCart('${escapeHtml(p.id)}', 1, null, null)" class="${cls}" aria-label="Adicionar ${escapeHtml(p.name)}">${plus}</button>`;
+      return `<button type="button" onclick="openVariationPicker('${escapeHtml(p.id)}'${v ? `, '${escapeHtml(v.id)}'` : ''})" class="${cls}" aria-label="Escolher quantidade de ${escapeHtml(p.name)}">${plus}</button>`;
     }
 
     function catalogQtyBadge(p, v) {
@@ -2578,6 +2675,7 @@
             <button type="button" onclick="switchSubTab('client', 'catalog')" class="inline-flex items-center gap-3 px-6 py-4 rounded-2xl bg-marrom hover:bg-marrom-escuro text-white text-sm sm:text-base font-bold shadow-lg shadow-marrom/20 transition">
               <span class="text-xl leading-none">+</span> Novo pedido
             </button>
+            ${botaoDriveCliente('inicio')}
             ${cartCount > 0 ? `
               <button type="button" onclick="openCartDrawer()" class="inline-flex items-center gap-2 px-5 py-4 rounded-2xl border border-caramelo-300 bg-white hover:bg-caramelo-50 text-marrom text-sm font-bold transition">
                 Continuar pedido <span class="px-2 py-0.5 rounded-full bg-caramelo-400 text-caramelo-950 text-[11px] font-extrabold">${cartCount}</span>
@@ -2899,7 +2997,7 @@
           { id: 'monthclose', label: 'Fechamento do Mês' },
           { id: 'calculator', label: 'Calculadora Marketplace' }
         ];
-        navList.innerHTML = items.map((it) => navItemHtml(role, it.id, it.label, activeTab === it.id)).join('');
+        navList.innerHTML = items.map((it) => navItemHtml(role, it.id, it.label, activeTab === it.id)).join('') + botaoDriveCliente('menu');
 
         if (extra) {
           const groups = groupOrdersByMonth(getClientOrdersLast6Months(client?.id));
@@ -2928,7 +3026,7 @@
           <div class="text-[11px] text-caramelo-100/80 truncate">${blockedCount > 0 ? `${blockedCount} cliente(s) bloqueado(s)` : 'Todos os clientes liberados'}</div>
         `;
         const items = [
-          { id: 'orders', label: 'Pedidos Recebidos' },
+          { id: 'orders', label: pedidosNaoVistos().length ? `Pedidos Recebidos (${pedidosNaoVistos().length} novo${pedidosNaoVistos().length > 1 ? 's' : ''})` : 'Pedidos Recebidos' },
           { id: 'products', label: 'Produtos & Tabela Única' },
           { id: 'clients', label: 'Clientes & Entregas' },
           { id: 'closing', label: 'Fechamento & Impressão' },
@@ -3096,9 +3194,7 @@
           </div>
         </div>
 
-        ${renderCatalogSyncBanner()}
-
-        ${renderCatalogSyncSection()}
+        ${renderCatalogoDriveSection()}
 
         <form data-sanfona-wrap="novo-produto" data-titulo="Cadastrar produto à mão" onsubmit="createProduct(event)" class="bg-white rounded-2xl border border-cacau-200/80 p-5 space-y-3">
           <div class="grid grid-cols-1 sm:grid-cols-[96px_1fr] gap-4">
@@ -3168,7 +3264,7 @@
                   <tr class="hover:bg-cacau-50/60">
                     <td class="py-3 px-4"><div class="w-12 h-12 rounded-xl overflow-hidden border border-cacau-100">${productImageHtml(p, '', true)}</div></td>
                     <td class="py-3 px-4 font-bold text-cacau-600 font-mono">${escapeHtml(p.sku)}</td>
-                    <td class="py-3 px-4 font-extrabold text-cacau-900 ${p.active === false ? 'opacity-50' : ''}">${escapeHtml(p.name)}<div class="text-[11px] font-normal text-cacau-500">${escapeHtml(p.category || 'Geral')}</div><div class="flex flex-wrap gap-1 mt-1">${p.source === 'sheet' ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[9px] font-extrabold uppercase tracking-wider text-emerald-700">Planilha</span>' : ''}${p.active === false ? '<span class="px-1.5 py-0.5 rounded bg-cacau-100 border border-cacau-200 text-[9px] font-extrabold uppercase tracking-wider text-cacau-600">Fora do catálogo</span>' : ''}</div></td>
+                    <td class="py-3 px-4 font-extrabold text-cacau-900 ${p.active === false ? 'opacity-50' : ''}">${escapeHtml(p.name)}<div class="text-[11px] font-normal text-cacau-500">${escapeHtml(p.category || 'Geral')}</div><div class="flex flex-wrap gap-1 mt-1">${p.active === false ? '<span class="px-1.5 py-0.5 rounded bg-cacau-100 border border-cacau-200 text-[9px] font-extrabold uppercase tracking-wider text-cacau-600">Fora do catálogo</span>' : ''}</div></td>
                     <td class="py-3 px-4 text-cacau-600">${getColors(p).length ? `<div class="flex flex-wrap items-center gap-1 mb-1.5">${getColors(p).map((c) => `<span title="${escapeHtml(c.name)}">${colorSwatchHtml(c, 'w-4 h-4')}</span>`).join('')}<span class="text-[10px] font-semibold text-cacau-500 ml-1">${getColors(p).length} cor(es)</span></div>` : ''}${vs.length ? vs.map((v) => `<span class="inline-block mr-1 mb-1 px-2 py-0.5 rounded-full bg-caramelo-50 border border-caramelo-200 text-[10px] font-bold text-caramelo-800">${escapeHtml(v.name)} ${formatBRL(v.price)}</span>`).join('') : (getColors(p).length ? '' : '<span class="text-cacau-400">—</span>')}</td>
                     <td class="py-3 px-4 font-semibold text-cacau-700">${p.stock} un.</td>
                     <td class="py-3 px-4 text-right font-black text-cacau-900 whitespace-nowrap">${vs.length ? '<span class="block text-[10px] font-semibold text-cacau-400">a partir de</span>' : ''}${formatBRL(getMinPrice(p))}</td>
@@ -3423,6 +3519,14 @@
       "",
       "function doPost(e) {",
       "  var data = JSON.parse(e.postData.contents);",
+      "  if (data.tipo === 'catalogo') {",
+      "    escreverCatalogo(data.planilhaId, data.catalogo);",
+      "    return ContentService.createTextOutput(JSON.stringify({ ok: true }))",
+      "      .setMimeType(ContentService.MimeType.JSON);",
+      "  }",
+      "  if (data.catalogoPlanilhaId && data.catalogo) {",
+      "    try { escreverCatalogo(data.catalogoPlanilhaId, data.catalogo); } catch (err) { console.error(err); }",
+      "  }",
       "  var ss = SpreadsheetApp.getActiveSpreadsheet();",
       "  escreverPainel(ss, data);",
       "  escreverTabela(ss, 'Em Aberto', data.emAberto, { total: true, destaque: 'Saldo em Aberto' });",
@@ -3524,8 +3628,8 @@
       "    }",
       "    if (/^(Status do Pedido|Situação|Pago\\?|Item Cancelado)$/.test(titulo) && colDados) {",
       "      var etiquetas = [",
-      "        ['Novo', COR.azul, COR.azulFundo], ['Em separação', COR.amarelo, COR.amareloFundo],",
-      "        ['Pronto para retirar', COR.verde, COR.verdeFundo], ['Entregue', COR.escuro, COR.claro],",
+      "        ['Em aberto', COR.azul, COR.azulFundo], ['Em separação', COR.amarelo, COR.amareloFundo],",
+      "        ['Pronto para retirar', COR.verde, COR.verdeFundo], ['Retirado', COR.escuro, COR.claro], ['Entregue', COR.escuro, COR.claro],",
       "        ['Cancelado', COR.vermelho, COR.vermelhoFundo], ['Bloqueado', COR.vermelho, COR.vermelhoFundo],",
       "        ['Ativo', COR.verde, COR.verdeFundo], ['Sim', COR.verde, COR.verdeFundo], ['Não', COR.vermelho, COR.vermelhoFundo]",
       "      ];",
@@ -3604,6 +3708,38 @@
       "    .setValue('Cópia automática para consulta. Os dados oficiais ficam no sistema; editar aqui não altera o sistema.')",
       "    .setFontSize(8).setFontStyle('italic').setFontColor(COR.suave);",
       "  return aba;",
+      "}",
+      "",
+      "// ---------- Catálogo no Drive: uma aba por categoria (criada e apagada sozinha) ----------",
+      "function nomeDeAba(nome) {",
+      "  var n = String(nome || '').replace(/[\\[\\]\\*\\?\\/\\\\:]/g, '-').trim().slice(0, 90);",
+      "  return n || 'Outros';",
+      "}",
+      "",
+      "function escreverCatalogo(planilhaId, catalogo) {",
+      "  if (!planilhaId || !catalogo || !catalogo.length) return;",
+      "  var ss = SpreadsheetApp.openById(planilhaId);",
+      "  var props = PropertiesService.getScriptProperties();",
+      "  var chave = 'abasCatalogo_' + planilhaId;",
+      "  var antigas = JSON.parse(props.getProperty(chave) || '[]');",
+      "  var nomes = [];",
+      "  catalogo.forEach(function (cat) {",
+      "    var nome = nomeDeAba(cat.nome);",
+      "    if (nomes.indexOf(nome) >= 0) return;",
+      "    nomes.push(nome);",
+      "    escreverTabela(ss, nome, cat.linhas, { filtro: true });",
+      "  });",
+      "  nomes.forEach(function (nome, i) {",
+      "    var aba = ss.getSheetByName(nome);",
+      "    if (aba) { ss.setActiveSheet(aba); ss.moveActiveSheet(i + 1); }",
+      "  });",
+      "  antigas.concat(['Página1', 'Sheet1', 'Planilha1']).forEach(function (nome) {",
+      "    if (nomes.indexOf(nome) >= 0) return;",
+      "    var aba = ss.getSheetByName(nome);",
+      "    if (aba && ss.getSheets().length > 1) ss.deleteSheet(aba);",
+      "  });",
+      "  props.setProperty(chave, JSON.stringify(nomes));",
+      "  ss.setActiveSheet(ss.getSheetByName(nomes[0]));",
       "}"
     ].join('\n');
 
@@ -3701,7 +3837,189 @@
         ]
       };
 
-      return { loja: 'Família Enxovais', geradoEm: formatStampBR(nowStamp()), painel, emAberto, pedidos, resumoMensal, clientes, produtos };
+      const catalogoPlanilhaId = planilhaIdDe(getDriveCfg().planilha);
+      return { loja: 'Família Enxovais', geradoEm: formatStampBR(nowStamp()), painel, emAberto, pedidos, resumoMensal, clientes, produtos,
+        catalogoPlanilhaId, catalogo: catalogoPlanilhaId ? catalogoParaEnvio() : null };
+    }
+
+    // ===================== Catálogo no Google Drive =====================
+    const DRIVE_PADRAO = {
+      pasta: 'https://drive.google.com/drive/folders/1cOfRLBes0sXZRZFujqxLeM7xyzzcOD7A?usp=drive_link',
+      planilha: 'https://docs.google.com/spreadsheets/d/1eGjoIX2PV58u9YcLSGPZTP8OAfAWYB3X09TyRAhoTbM/edit?usp=sharing'
+    };
+
+    function getDriveCfg() {
+      const s = state.settings || {};
+      return {
+        pasta: s.drivePastaUrl ?? DRIVE_PADRAO.pasta,
+        planilha: s.catalogoPlanilhaUrl ?? DRIVE_PADRAO.planilha,
+        lastAt: s.lastCatalogoAt || null,
+        status: s.lastCatalogoStatus || null
+      };
+    }
+
+    function planilhaIdDe(url) {
+      const m = String(url || '').match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/);
+      return m ? m[1] : '';
+    }
+
+    function linkPastaValido(url) {
+      return /^https:\/\/drive\.google\.com\//i.test(String(url || '').trim());
+    }
+
+    function montarCatalogoDrive() {
+      const porCategoria = new Map();
+      state.products
+        .filter((p) => p.active !== false)
+        .sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR'))
+        .forEach((p) => {
+          const cat = String(p.category || '').trim() || 'Outros';
+          if (!porCategoria.has(cat)) porCategoria.set(cat, [['SKU', 'Produto', 'Tamanho', 'Cores', 'Preço', 'Descrição', 'NCM']]);
+          const linhas = porCategoria.get(cat);
+          const cores = getColors(p).map((c) => c.name).join(', ');
+          const vs = getVariations(p);
+          const n2 = (v) => Number(Number(v || 0).toFixed(2));
+          if (!vs.length) linhas.push([p.sku || '', p.name || '', '', cores, n2(p.price), p.description || '', p.ncm || '']);
+          else vs.forEach((v) => linhas.push([p.sku || '', p.name || '', v.name || '', cores, n2(v.price), p.description || '', p.ncm || '']));
+        });
+      return [...porCategoria.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'))
+        .map(([nome, linhas]) => ({ nome, linhas }));
+    }
+
+    // sem nenhum produto ativo: manda uma aba vazia, para a planilha não ficar com produtos que não existem mais
+    function catalogoParaEnvio() {
+      const c = montarCatalogoDrive();
+      return c.length ? c : [{ nome: 'Catálogo', linhas: [['SKU', 'Produto', 'Tamanho', 'Cores', 'Preço', 'Descrição', 'NCM']] }];
+    }
+
+    let catalogoDriveTimer = null;
+    let catalogoDriveEnviando = false;
+    function agendarCatalogoDrive() {
+      if (!isFornecedor()) return;
+      clearTimeout(catalogoDriveTimer);
+      catalogoDriveTimer = setTimeout(() => enviarCatalogoDrive(true), 4000);
+    }
+
+    async function enviarCatalogoDrive(silent = false) {
+      const s = state.settings;
+      const cfg = getDriveCfg();
+      const id = planilhaIdDe(cfg.planilha);
+      if (!isValidBackupUrl(s.backupUrl)) {
+        if (!silent) showToast('Primeiro ligue o Backup (Configurações → Backup para o Google Planilhas). O catálogo usa o mesmo App da Web.', 'warning');
+        return false;
+      }
+      if (!id) {
+        if (!silent) showToast('Cole o link da planilha do catálogo (docs.google.com/spreadsheets/...).', 'warning');
+        return false;
+      }
+      const catalogo = catalogoParaEnvio();
+      if (!navigator.onLine) {
+        s.lastCatalogoStatus = 'offline';
+        saveState();
+        if (!silent) showToast('Sem internet agora. O catálogo vai na próxima mudança.', 'error');
+        return false;
+      }
+      catalogoDriveEnviando = true;
+      if (state.activeSubTab.entrepreneur === 'products') renderMainContent();
+      try {
+        await fetch(s.backupUrl.trim(), {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ tipo: 'catalogo', planilhaId: id, catalogo })
+        });
+        s.lastCatalogoAt = nowStamp();
+        s.lastCatalogoStatus = 'ok';
+        saveState();
+        if (!silent) showToast(`Catálogo enviado: ${montarCatalogoDrive().length} categoria(s). A planilha atualiza em alguns segundos.`, 'success');
+        return true;
+      } catch (err) {
+        s.lastCatalogoStatus = 'erro';
+        saveState();
+        if (!silent) showToast('Não consegui enviar o catálogo. Confira a internet e o Backup.', 'error');
+        return false;
+      } finally {
+        catalogoDriveEnviando = false;
+        if (state.activeRole === 'entrepreneur' && state.activeSubTab.entrepreneur === 'products') renderMainContent();
+      }
+    }
+
+    function salvarDriveCfg() {
+      const pasta = (document.getElementById('drive-pasta')?.value || '').trim();
+      const planilha = (document.getElementById('drive-planilha')?.value || '').trim();
+      if (pasta && !linkPastaValido(pasta)) {
+        showToast('O link da pasta tem que começar com https://drive.google.com/', 'warning');
+        return;
+      }
+      if (planilha && !planilhaIdDe(planilha)) {
+        showToast('Esse não parece um link do Google Planilhas (docs.google.com/spreadsheets/...).', 'warning');
+        return;
+      }
+      state.settings.drivePastaUrl = pasta;
+      state.settings.catalogoPlanilhaUrl = planilha;
+      saveState();
+      renderMainContent();
+      showToast('Salvo. Os clientes já veem o botão "Acessar Drive".', 'success');
+    }
+
+    function renderCatalogoDriveSection() {
+      const cfg = getDriveCfg();
+      const backupOk = isValidBackupUrl((state.settings || {}).backupUrl);
+      const pill = !backupOk
+        ? ['Falta ligar o Backup', 'bg-caramelo-50 text-caramelo-800 border-caramelo-200']
+        : cfg.status === 'ok'
+          ? [`Enviado ${formatStampBR(cfg.lastAt)}`, 'bg-emerald-50 text-emerald-700 border-emerald-200']
+          : cfg.status === 'erro' || cfg.status === 'offline'
+            ? ['O último envio falhou', 'bg-rose-50 text-rose-700 border-rose-200']
+            : ['Pronto para enviar', 'bg-caramelo-50 text-caramelo-800 border-caramelo-200'];
+      const cats = montarCatalogoDrive();
+      return `
+        <section data-sanfona="catalogo-drive" class="bg-white rounded-2xl border border-cacau-200/80 p-5 sm:p-6 space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" aria-hidden="true"><path fill="#0F9D58" d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" /><path fill="#87CEAC" d="M14 2v6h6z" /><path fill="#fff" d="M7 11h10v7H7zm1.2 1.2v1.7h3.2v-1.7zm4.4 0v1.7h3.2v-1.7zm-4.4 2.9v1.7h3.2v-1.7zm4.4 0v1.7h3.2v-1.7z" /></svg>
+              </div>
+              <div>
+                <h2 class="text-base font-extrabold text-cacau-900">Catálogo no Google Drive</h2>
+                <p class="text-[11px] text-cacau-500">Você cadastra aqui no sistema e ele monta a planilha sozinho: uma aba por categoria.</p>
+              </div>
+            </div>
+            <span class="px-3 py-1 rounded-full text-[11px] font-bold border ${pill[1]}">${escapeHtml(pill[0])}</span>
+          </div>
+
+          <div>
+            <label for="drive-pasta" class="block text-xs font-bold text-cacau-700 mb-1">Link da pasta do Drive (abre no botão "Acessar Drive" dos clientes)</label>
+            <input id="drive-pasta" type="url" value="${escapeHtml(cfg.pasta)}" placeholder="https://drive.google.com/drive/folders/..." class="w-full rounded-xl border border-cacau-200 px-3 py-2.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-caramelo-300" />
+          </div>
+          <div>
+            <label for="drive-planilha" class="block text-xs font-bold text-cacau-700 mb-1">Link da planilha do catálogo (o sistema escreve nela)</label>
+            <input id="drive-planilha" type="url" value="${escapeHtml(cfg.planilha)}" placeholder="https://docs.google.com/spreadsheets/d/.../edit" class="w-full rounded-xl border border-cacau-200 px-3 py-2.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-caramelo-300" />
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="salvarDriveCfg()" class="px-5 py-2.5 rounded-xl bg-marrom hover:bg-marrom-escuro text-white text-xs font-bold">Salvar</button>
+            <button type="button" onclick="enviarCatalogoDrive(false)" ${catalogoDriveEnviando ? 'disabled' : ''} class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-extrabold">${catalogoDriveEnviando ? 'Enviando...' : 'Enviar catálogo agora'}</button>
+            ${linkPastaValido(cfg.pasta) ? `<a href="${escapeHtml(cfg.pasta)}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl border border-cacau-200 hover:bg-cacau-50 text-xs font-bold text-cacau-700">Abrir a pasta</a>` : ''}
+          </div>
+
+          <div class="rounded-xl bg-caramelo-50 border border-caramelo-200 p-3 text-[11px] text-cacau-700 leading-relaxed space-y-1">
+            <p><strong>Como funciona:</strong> a cada produto cadastrado, alterado ou apagado, o sistema atualiza a planilha sozinho (em uns 5 segundos). Categoria nova vira <strong>aba nova</strong>; categoria sem produtos tem a aba apagada.</p>
+            <p>Vão para a planilha: SKU, produto, tamanho, cores, preço, descrição e NCM. <strong>Fotos não vão</strong>: coloque as fotos nas pastas do Drive.</p>
+            <p>${backupOk ? 'Usa o mesmo App da Web do Backup.' : '<strong>Antes:</strong> ligue o Backup em Configurações → Backup para o Google Planilhas. O catálogo usa o mesmo App da Web.'} Produtos "fora do catálogo" não aparecem.</p>
+            <p>Hoje: <strong>${cats.length}</strong> categoria(s) — ${cats.map((c) => `${escapeHtml(c.nome)} (${c.linhas.length - 1})`).join(', ') || 'nenhum produto ativo'}.</p>
+          </div>
+        </section>`;
+    }
+
+    function botaoDriveCliente(estilo) {
+      const url = getDriveCfg().pasta;
+      if (!linkPastaValido(url)) return '';
+      const icone = '<svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true"><path fill="#0F9D58" d="M8.2 3h7.6l6 10.4-3.8 6.6H6L2.2 13.4z" opacity=".0"/><path fill="#1FA463" d="M7.7 3.5h8.6L22 13.2h-8.6z"/><path fill="#FFD04B" d="M7.7 3.5L2 13.2l4.3 7.4 5.7-9.8z"/><path fill="#4688F4" d="M6.3 20.6h11.4l4.3-7.4H10.6z"/></svg>';
+      if (estilo === 'menu') {
+        return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="mt-2 w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl border border-caramelo-200 bg-white hover:bg-caramelo-50 text-[13px] font-bold text-marrom">${icone}<span>Acessar Drive</span><span class="ml-auto text-cacau-400 text-xs">↗</span></a>`;
+      }
+      return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-5 py-4 rounded-2xl border border-caramelo-300 bg-white hover:bg-caramelo-50 text-marrom text-sm font-bold transition">${icone} Acessar Drive</a>`;
     }
 
     function isValidBackupUrl(url) {
@@ -4402,7 +4720,7 @@
     let catalogSyncing = false;
 
     function getCatalogCfg() {
-      return { ...DEFAULT_CATALOG_CFG, ...((state.settings && state.settings.catalog) || {}) };
+      return { ...DEFAULT_CATALOG_CFG, ...((state.settings && state.settings.catalog) || {}), auto: false };
     }
 
     function setCatalogCfg(patch) {
@@ -4713,6 +5031,21 @@
     }
 
     async function syncCatalogFromSheet(silent = false) {
+      // se a tela da planilha está aberta, guarda o que foi digitado antes de sincronizar
+      if (!silent && document.getElementById('catalog-url')) {
+        const url = (document.getElementById('catalog-url').value || '').trim();
+        if (url && !toSheetCsvUrl(url)) {
+          showToast('Esse não parece um link do Google Planilhas. Ele começa com https://docs.google.com/spreadsheets/', 'warning');
+          return false;
+        }
+        setCatalogCfg({
+          url,
+          tabs: (document.getElementById('catalog-tabs')?.value || '').trim(),
+          auto: Boolean(document.getElementById('catalog-auto')?.checked),
+          deactivateMissing: Boolean(document.getElementById('catalog-deactivate')?.checked)
+        });
+        saveState();
+      }
       const cfg = getCatalogCfg();
       const csvUrl = toSheetCsvUrl(cfg.url);
       if (!csvUrl) {
@@ -5147,7 +5480,8 @@
           status: o.status || 'Em aberto',
           settled: Boolean(o.settled),
           items: Array.isArray(o.items) ? o.items : [],
-          total: Number(Number(o.total || 0).toFixed(2))
+          total: Number(Number(o.total || 0).toFixed(2)),
+          ...(remote.temVisto ? { visto: o.visto !== false } : {})
         }),
         fromDb: (r) => ({
           id: r.id,
@@ -5160,7 +5494,8 @@
           status: r.status || 'Em aberto',
           settled: Boolean(r.settled),
           items: Array.isArray(r.items) ? r.items : [],
-          total: Number(r.total || 0)
+          total: Number(r.total || 0),
+          visto: r.visto !== false
         })
       }
     };
@@ -5168,8 +5503,11 @@
     function splitSettings() {
       const s = state.settings || {};
       return {
-        pub: { sheet: s.sheet || {} },
+        pub: { sheet: s.sheet || {}, drivePastaUrl: s.drivePastaUrl ?? DRIVE_PADRAO.pasta },
         priv: {
+          catalogoPlanilhaUrl: s.catalogoPlanilhaUrl ?? DRIVE_PADRAO.planilha,
+          lastCatalogoAt: s.lastCatalogoAt || null,
+          lastCatalogoStatus: s.lastCatalogoStatus || null,
           backupUrl: s.backupUrl || '',
           autoBackup: s.autoBackup !== false,
           lastBackupAt: s.lastBackupAt || null,
@@ -5221,6 +5559,11 @@
       const erro = [prods, clis, peds, cpub, cpri, perfis, pushes].find((r) => r && r.error);
       if (erro) throw erro.error;
 
+      if (forn) {
+        const amostra = (peds.data || [])[0];
+        if (amostra) remote.temVisto = Object.prototype.hasOwnProperty.call(amostra, 'visto');
+        else remote.temVisto = !(await sb.from('pedidos').select('visto').limit(1)).error;
+      }
       [['produtos', prods.data], ['clientes', clis.data], ['pedidos', peds.data]].forEach(([t, rows]) => {
         const m = MAP[t];
         const lista = (rows || []).map(m.fromDb);
@@ -5238,7 +5581,8 @@
         lastBackupStatus: null,
         catalog: {},
         ...priv,
-        sheet: pub.sheet || {}
+        sheet: pub.sheet || {},
+        drivePastaUrl: pub.drivePastaUrl ?? DRIVE_PADRAO.pasta
       };
       const split = splitSettings();
       remote.synced.config_publica = JSON.stringify(split.pub);
@@ -5301,7 +5645,12 @@
             setSyncStatus('salvando');
           }
           if (upserts.length) {
-            const { error } = await sb.from(t).upsert(upserts.map((u) => u.row));
+            let { error } = await sb.from(t).upsert(upserts.map((u) => u.row));
+            if (error && t === 'pedidos' && /visto/i.test(String(error.message || ''))) {
+              // banco ainda sem a coluna "visto" (falta rodar o 04_pedidos_vistos.sql): salva sem ela
+              remote.temVisto = false;
+              ({ error } = await sb.from(t).upsert(upserts.map((u) => { const r = { ...u.row }; delete r.visto; return r; })));
+            }
             if (error) throw error;
             upserts.forEach((u) => synced.set(u.id, u.j));
           }
@@ -5310,6 +5659,7 @@
             if (error) throw error;
             apagar.forEach((id) => synced.delete(id));
           }
+          if (t === 'produtos' && (upserts.length || apagar.length)) agendarCatalogoDrive();
         }
         const split = splitSettings();
         const pubJ = JSON.stringify(split.pub);
@@ -5366,6 +5716,7 @@
         const dados = payload.new?.dados;
         if (!dados) return;
         state.settings.sheet = dados.sheet || {};
+        if (dados.drivePastaUrl !== undefined) state.settings.drivePastaUrl = dados.drivePastaUrl;
         remote.synced.config_publica = JSON.stringify(splitSettings().pub);
         redesenharComCuidado();
       });
@@ -5417,6 +5768,7 @@
       if (t === 'pedidos') {
         if (!antes && isFornecedor()) {
           showToast(`Novo pedido #${row.id} de ${row.clientName} • ${formatBRL(row.total)}`, 'success');
+          setTimeout(() => { try { renderSidebar(); } catch (e) { /* nada */ } }, 0);
           tocarSomNovoPedido();
         }
         if (antes && antes.status !== row.status && !isFornecedor()) {
